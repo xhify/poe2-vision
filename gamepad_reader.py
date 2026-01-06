@@ -71,10 +71,14 @@ class GamepadReader:
                 for event in events:
                     if event.code in self.state:
                         self.state[event.code] = event.state
-                        print(f"Update: {event.code} Val: {event.state}") # Force print update
+                        # Debug print disabled - was flooding console
+                        # print(f"Update: {event.code} Val: {event.state}")
                         
             except Exception as e:
-                print(f"Gamepad read error: {e}")
+                # Rate-limit error messages (only log once every 10 seconds)
+                if not hasattr(self, '_last_error_time') or time.time() - self._last_error_time > 10:
+                    print(f"Gamepad read error (will retry): {e}")
+                    self._last_error_time = time.time()
                 # Don't crash loop, just sleep brief
                 time.sleep(1)
 

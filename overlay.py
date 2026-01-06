@@ -116,26 +116,26 @@ class GameOverlay:
         # self.canvas.create_rectangle(10, 10, self.root.winfo_width()-10, self.root.winfo_height()-10, outline="magenta", width=5)
         self.canvas.create_text(50, 20, text="OVERLAY ACTIVE", fill="magenta", font=("Arial", 10), anchor="w")
 
-        # Draw P1 (Green Box)
+        # Draw P1 (Magenta/Pink Box - avoids yellow detection range)
         if self.p1_pos:
             x, y = self.p1_pos
-            self.canvas.create_rectangle(x-20, y-20, x+20, y+20, outline="lime", width=2)
-            self.canvas.create_text(x, y-30, text="P1", fill="lime", font=("Arial", 12, "bold"))
+            self.canvas.create_rectangle(x-20, y-20, x+20, y+20, outline="#FF00FF", width=2)  # Magenta
+            self.canvas.create_text(x, y-30, text="P1", fill="#FF00FF", font=("Arial", 12, "bold"))
 
-        # Draw P2 (Cyan Box)
+        # Draw P2 (Orange Box - avoids blue detection range)
         if self.p2_pos:
             x, y = self.p2_pos
-            self.canvas.create_rectangle(x-20, y-20, x+20, y+20, outline="cyan", width=2)
-            self.canvas.create_text(x, y-30, text="P2", fill="cyan", font=("Arial", 12, "bold"))
+            self.canvas.create_rectangle(x-20, y-20, x+20, y+20, outline="#FF8800", width=2)  # Orange
+            self.canvas.create_text(x, y-30, text="P2", fill="#FF8800", font=("Arial", 12, "bold"))
 
-            # Draw Vector Line
+            # Draw Vector Line (White - neutral color)
             vx, vy = self.vector
             if abs(vx) > 0 or abs(vy) > 0:
                 # Scale vector for visibility (e.g. max joy ~32000 -> 100px)
                 scale = 0.005 
                 end_x = x + (vx * scale)
                 end_y = y - (vy * scale) # Invert Y for screen coords
-                self.canvas.create_line(x, y, end_x, end_y, fill="yellow", width=3, arrow=tk.LAST)
+                self.canvas.create_line(x, y, end_x, end_y, fill="#FFFFFF", width=3, arrow=tk.LAST)  # White
 
         # Draw Status
         if self.status_text:

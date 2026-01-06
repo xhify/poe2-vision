@@ -1,0 +1,30 @@
+name: poe2-vision
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  # Python
+  - python=3.11  # 3.11 对 PyTorch 兼容性最好
+  
+  # PyTorch with CUDA 12.1
+  - pytorch
+  - torchvision
+  - pytorch-cuda=12.1
+  
+  # Core dependencies
+  - numpy
+  - opencv
+  - pillow
+  
+  # pip-only packages (conda doesn't have these)
+  - pip
+  - pip:
+    - customtkinter>=5.2.2
+    - inputs>=0.5
+    - mss>=10.0.0
+    - pygetwindow>=0.0.9
+    - pytesseract>=0.3.13
+    - pywin32>=306
+    - vgamepad>=0.1.0
