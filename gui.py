@@ -80,13 +80,21 @@ class App(ctk.CTk):
         self.lbl_ctrl = ctk.CTkLabel(self.frame_settings, text=f"监听手柄 (Input Controller):", font=("Microsoft YaHei", 12))
         self.lbl_ctrl.grid(row=0, column=0, padx=10, pady=(10, 0), sticky="w")
         
+        # Controller selection frame (combobox + refresh button)
+        self.frame_ctrl = ctk.CTkFrame(self.frame_settings, fg_color="transparent")
+        self.frame_ctrl.grid(row=1, column=0, padx=10, pady=(0, 15), sticky="ew")
+        self.frame_ctrl.grid_columnconfigure(0, weight=1)
+        
         self.ctrl_list = GamepadReader.list_gamepads()
         ctrl_names = [f"{i}: {g.name}" for i, g in enumerate(self.ctrl_list)]
         if not ctrl_names:
             ctrl_names = ["未检测到手柄 (No Gamepad)"]
             
-        self.combo_ctrl = ctk.CTkComboBox(self.frame_settings, values=ctrl_names, command=self._on_controller_change)
-        self.combo_ctrl.grid(row=1, column=0, padx=10, pady=(0, 15), sticky="ew")
+        self.combo_ctrl = ctk.CTkComboBox(self.frame_ctrl, values=ctrl_names, command=self._on_controller_change)
+        self.combo_ctrl.grid(row=0, column=0, padx=(0, 5), sticky="ew")
+        
+        self.btn_refresh_ctrl = ctk.CTkButton(self.frame_ctrl, text="🔄", width=35, command=self._refresh_gamepad_list, font=("Segoe UI Emoji", 14))
+        self.btn_refresh_ctrl.grid(row=0, column=1, padx=0)
         
         # Restore saved controller selection
         saved_idx = self.settings.get("controller_index", 0)
@@ -399,7 +407,24 @@ class App(ctk.CTk):
                 # We need to restart the bot to apply new controller
                 print("Controller changed while running. Please restart bot to apply.")
         except Exception as e:
-            print(f"Error selecting controller: {e}")
+            self._append_log(f"Error selecting controller: {e}")
+    
+    def _refresh_gamepad_list(self):
+        """Rescan for available gamepads and update the dropdown."""
+        self.ctrl_list = GamepadReader.list_gamepads()
+        ctrl_names = [f"{i}: {g.name}" for i, g in enumerate(self.ctrl_list)]
+        if not ctrl_names:
+            ctrl_names = ["未检测到手柄 (No Gamepad)"]
+        
+        # Update combobox values
+        self.combo_ctrl.configure(values=ctrl_names)
+        
+        # Select first item if available
+        if ctrl_names and ":" in ctrl_names[0]:
+            self.combo_ctrl.set(ctrl_names[0])
+            self._on_controller_change(ctrl_names[0])
+        
+        self._append_log(f"🔄 手柄列表已刷新，找到 {len(self.ctrl_list)} 个设备")
 
     def _on_detection_mode_change(self, choice):
         """Handle detection mode change."""
@@ -449,6 +474,7 @@ class App(ctk.CTk):
         """Create YOLO dataset directory structure."""
         self.yolo_base = "yolo_dataset"
         dirs = [
+            os.path.join(self.yolo_base, "images", "source"),  # Raw captures go here
             os.path.join(self.yolo_base, "images", "train"),
             os.path.join(self.yolo_base, "images", "val"),
             os.path.join(self.yolo_base, "labels", "train"),
@@ -517,12 +543,10 @@ class App(ctk.CTk):
         if frame is None:
             return
         
-        # Random train/val split (80/20)
-        subset = "train" if random.random() < 0.8 else "val"
-        
+        # Save all captures to source folder (for later labeling/splitting)
         timestamp = time.strftime("%Y%m%d_%H%M%S")
         filename = f"frame_{timestamp}_{self.timed_capture_count:04d}.png"
-        filepath = os.path.join(self.yolo_base, "images", subset, filename)
+        filepath = os.path.join(self.yolo_base, "images", "source", filename)
         
         cv2.imwrite(filepath, frame)
         self.timed_capture_count += 1
@@ -542,10 +566,10 @@ class App(ctk.CTk):
             print("[CAPTURE] No frame available yet!")
             return
         
-        # Save to YOLO dataset (always to train)
+        # Save to YOLO dataset source folder
         timestamp = time.strftime("%Y%m%d_%H%M%S")
         filename = f"manual_{timestamp}_{self.timed_capture_count:04d}.png"
-        filepath = os.path.join(self.yolo_base, "images", "train", filename)
+        filepath = os.path.join(self.yolo_base, "images", "source", filename)
         
         cv2.imwrite(filepath, frame)
         self.timed_capture_count += 1

@@ -1,0 +1,46 @@
+{"time":"2026-01-08T10:29:05.4853516+08:00","level":"INFO","msg":"stream: starting","core version":"0.23.1"}
+{"time":"2026-01-08T10:29:06.0889968+08:00","level":"INFO","msg":"stream: created new stream","id":"btll65lh"}
+{"time":"2026-01-08T10:29:06.0889968+08:00","level":"INFO","msg":"handler: started","stream_id":"btll65lh"}
+{"time":"2026-01-08T10:29:06.0895137+08:00","level":"INFO","msg":"stream: started","id":"btll65lh"}
+{"time":"2026-01-08T10:29:06.0895137+08:00","level":"INFO","msg":"writer: started","stream_id":"btll65lh"}
+{"time":"2026-01-08T10:29:06.0895137+08:00","level":"INFO","msg":"sender: started","stream_id":"btll65lh"}
+{"time":"2026-01-08T10:38:56.7081541+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:39:03.9025685+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:39:13.4544974+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:39:27.0614492+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:39:50.4281709+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:40:29.4605728+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:41:34.480927+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:42:39.501035+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:43:44.5238563+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:44:49.5473191+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:45:54.5624222+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": EOF"}
+{"time":"2026-01-08T10:51:46.6431169+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": dial tcp 198.18.0.4:443: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."}
+{"time":"2026-01-08T10:54:01.6316297+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": dial tcp 198.18.0.4:443: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."}
+{"time":"2026-01-08T10:57:46.6684822+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": dial tcp 198.18.0.4:443: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."}
+{"time":"2026-01-08T11:03:16.6511832+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/btll65lh/file_stream\": dial tcp 198.18.0.4:443: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."}
+{"time":"2026-01-08T11:03:36.2269755+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:36.25569+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:36.2806528+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:36.3028448+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:36.3300485+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:36.3507095+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:36.3885981+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:36.3890999+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:37.8692404+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":279,"current":280}
+{"time":"2026-01-08T11:03:42.1379769+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T11:03:42.14897+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T11:03:42.4962439+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T11:03:42.496777+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T11:03:42.9419401+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T11:03:42.9429817+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T11:03:43.2890302+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T11:03:43.290153+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T11:03:43.686914+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T11:03:43.6874163+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T11:03:44.6636434+08:00","level":"INFO","msg":"fileTransfer: Close: file transfer manager closed"}
+{"time":"2026-01-08T11:03:45.2322597+08:00","level":"INFO","msg":"handler: operation stats","stats":{}}
+{"time":"2026-01-08T11:03:45.2425124+08:00","level":"INFO","msg":"stream: closing","id":"btll65lh"}
+{"time":"2026-01-08T11:03:45.2430389+08:00","level":"INFO","msg":"handler: closed","stream_id":"btll65lh"}
+{"time":"2026-01-08T11:03:45.2430389+08:00","level":"INFO","msg":"sender: closed","stream_id":"btll65lh"}
+{"time":"2026-01-08T11:03:45.2430389+08:00","level":"INFO","msg":"stream: closed","id":"btll65lh"}

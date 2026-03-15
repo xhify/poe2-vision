@@ -10,7 +10,7 @@
   "overlay_enabled": false,
   "debug_enabled": false,
   "auto_save_failures": false,
-  "yolo_model_path": "runs\\poe2_yolo11s\\weights\\best.pt",
+  "yolo_model_path": "runs\\poe2_yolo11s_p2\\weights\\best.pt",
   "detection_mode": "yolo",
   "timed_capture_interval": 10.0
 }

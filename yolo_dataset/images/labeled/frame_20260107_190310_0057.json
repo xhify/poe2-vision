@@ -1,0 +1,98 @@
+{
+  "version": "3.3.4",
+  "flags": {},
+  "shapes": [
+    {
+      "label": "P2",
+      "score": 0.7808456420898438,
+      "points": [
+        [
+          834.5839588165283,
+          386.4933663368225
+        ],
+        [
+          858.3746257781982,
+          386.4933663368225
+        ],
+        [
+          858.3746257781982,
+          405.07530183792113
+        ],
+        [
+          834.5839588165283,
+          405.07530183792113
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P1",
+      "score": 0.6931271553039551,
+      "points": [
+        [
+          747.973782634735,
+          523.3948568344116
+        ],
+        [
+          768.8568320274353,
+          523.3948568344116
+        ],
+        [
+          768.8568320274353,
+          541.7806245803832
+        ],
+        [
+          747.973782634735,
+          541.7806245803832
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P1",
+      "score": 0.30002927780151367,
+      "points": [
+        [
+          676.6915082931519,
+          17.06397728919983
+        ],
+        [
+          703.1677265167236,
+          17.06397728919983
+        ],
+        [
+          703.1677265167236,
+          40.212415266036984
+        ],
+        [
+          676.6915082931519,
+          40.212415266036984
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "frame_20260107_190310_0057.png",
+  "imageData": null,
+  "imageHeight": 1208,
+  "imageWidth": 1926,
+  "description": ""
+}

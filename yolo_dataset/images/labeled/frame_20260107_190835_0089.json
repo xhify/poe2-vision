@@ -1,0 +1,98 @@
+{
+  "version": "3.3.4",
+  "flags": {},
+  "shapes": [
+    {
+      "label": "P1",
+      "score": 0.7386572360992432,
+      "points": [
+        [
+          1205.4167830467225,
+          530.2805654525756
+        ],
+        [
+          1228.492760181427,
+          530.2805654525756
+        ],
+        [
+          1228.492760181427,
+          550.9722227096557
+        ],
+        [
+          1205.4167830467225,
+          550.9722227096557
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P2",
+      "score": 0.3999117612838745,
+      "points": [
+        [
+          787.0206253051757,
+          240.27358603477478
+        ],
+        [
+          811.2197914123535,
+          240.27358603477478
+        ],
+        [
+          811.2197914123535,
+          258.9808815479278
+        ],
+        [
+          787.0206253051757,
+          258.9808815479278
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P1",
+      "score": 0.3937026560306549,
+      "points": [
+        [
+          593.249220943451,
+          31.330727291107177
+        ],
+        [
+          615.6072020530701,
+          31.330727291107177
+        ],
+        [
+          615.6072020530701,
+          48.32476930618286
+        ],
+        [
+          593.249220943451,
+          48.32476930618286
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "frame_20260107_190835_0089.png",
+  "imageData": null,
+  "imageHeight": 1208,
+  "imageWidth": 1926,
+  "description": ""
+}

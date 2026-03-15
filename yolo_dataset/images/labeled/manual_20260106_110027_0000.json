@@ -1,0 +1,40 @@
+{
+  "version": "3.3.4",
+  "flags": {},
+  "shapes": [
+    {
+      "label": "P1",
+      "score": 0.20307645201683044,
+      "points": [
+        [
+          978.1897762298584,
+          321.382937335968
+        ],
+        [
+          1002.2585311889648,
+          321.382937335968
+        ],
+        [
+          1002.2585311889648,
+          339.90499391555784
+        ],
+        [
+          978.1897762298584,
+          339.90499391555784
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "manual_20260106_110027_0000.png",
+  "imageData": null,
+  "imageHeight": 1208,
+  "imageWidth": 1926,
+  "description": ""
+}

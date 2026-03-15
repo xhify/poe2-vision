@@ -1,0 +1,32 @@
+{"time":"2026-01-08T08:47:48.4279931+08:00","level":"INFO","msg":"stream: starting","core version":"0.23.1"}
+{"time":"2026-01-08T08:47:49.1273701+08:00","level":"INFO","msg":"stream: created new stream","id":"0xfnsv3j"}
+{"time":"2026-01-08T08:47:49.1273701+08:00","level":"INFO","msg":"handler: started","stream_id":"0xfnsv3j"}
+{"time":"2026-01-08T08:47:49.1283898+08:00","level":"INFO","msg":"stream: started","id":"0xfnsv3j"}
+{"time":"2026-01-08T08:47:49.1283898+08:00","level":"INFO","msg":"writer: started","stream_id":"0xfnsv3j"}
+{"time":"2026-01-08T08:47:49.1283898+08:00","level":"INFO","msg":"sender: started","stream_id":"0xfnsv3j"}
+{"time":"2026-01-08T09:00:04.5393916+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:04.5646455+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:04.5880443+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:04.6134973+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:04.6424313+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:04.6631357+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:04.7016948+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:04.7016948+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:06.0948856+08:00","level":"WARN","msg":"handler: ignoring partial history record","step":100,"current":101}
+{"time":"2026-01-08T09:00:10.3576935+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T09:00:10.3679749+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T09:00:10.5945179+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T09:00:10.5956504+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T09:00:10.9941424+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T09:00:10.9961814+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T09:00:11.2888735+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T09:00:11.2888735+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T09:00:11.6432108+08:00","level":"ERROR","msg":"HTTP error","status":400,"method":"POST","url":"https://api.wandb.ai/graphql"}
+{"time":"2026-01-08T09:00:11.6447154+08:00","level":"ERROR","msg":"sender: failed to log artifact: ArtifactSaver.createArtifact: returned error 400: {\"data\":{\"createArtifact\":null},\"errors\":[{\"message\":\"Invalid Client ID digest\",\"path\":[\"createArtifact\"]}]}","artifactID":""}
+{"time":"2026-01-08T09:00:12.6267512+08:00","level":"INFO","msg":"fileTransfer: Close: file transfer manager closed"}
+{"time":"2026-01-08T09:00:25.7696765+08:00","level":"INFO","msg":"api: retrying error","error":"Post \"https://api.wandb.ai/files/726503219-wuhan-university/runs/0xfnsv3j/file_stream\": dial tcp 198.18.0.12:443: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."}
+{"time":"2026-01-08T09:00:29.0487642+08:00","level":"INFO","msg":"handler: operation stats","stats":{}}
+{"time":"2026-01-08T09:00:29.0577449+08:00","level":"INFO","msg":"stream: closing","id":"0xfnsv3j"}
+{"time":"2026-01-08T09:00:29.0577449+08:00","level":"INFO","msg":"handler: closed","stream_id":"0xfnsv3j"}
+{"time":"2026-01-08T09:00:29.0582777+08:00","level":"INFO","msg":"sender: closed","stream_id":"0xfnsv3j"}
+{"time":"2026-01-08T09:00:29.0582777+08:00","level":"INFO","msg":"stream: closed","id":"0xfnsv3j"}

@@ -615,6 +615,10 @@ class FollowerBot:
                     if mag > 1000:  # Small deadzone
                         self._last_manual_x = phy_x
                         self._last_manual_y = phy_y
+                    else:
+                        # Stick released - reset manual input to prevent "sticky" movement
+                        self._last_manual_x = 0
+                        self._last_manual_y = 0
 
             # --- 1. CAPTURE & DETECT ---
             # Get frame from capture thread (non-blocking)

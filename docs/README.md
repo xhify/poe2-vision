@@ -37,16 +37,25 @@ cd poe2-vision
 
 # 2. 创建 conda 环境
 conda env create -f environment.yml
+
+# 3. 激活环境 (方法一：需要先初始化 shell)
+conda init powershell  # 首次使用，之后重启终端
 conda activate poe2-vision
 
-# 3. 安装虚拟手柄驱动
+# 3. 激活环境 (方法二：使用 conda run，无需 init)
+conda run -n poe2-vision python main.py
+
+# 4. 安装虚拟手柄驱动
 pip install --upgrade vgamepad
 
-# 4. 安装 YOLO 支持 (可选)
+# 5. 安装 YOLO 支持 (可选)
 pip install ultralytics
 
-# 5. 重启电脑 (确保驱动生效)
+# 6. 重启电脑 (确保驱动生效)
 ```
+
+> [!TIP]
+> 如果在 PowerShell 中 `conda activate` 报错，可使用 `conda run -n poe2-vision python <script.py>` 直接运行脚本。
 
 ## 🎮 使用方法
 

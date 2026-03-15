@@ -1,0 +1,98 @@
+{
+  "version": "3.3.4",
+  "flags": {},
+  "shapes": [
+    {
+      "label": "P2",
+      "score": 0.8674465417861938,
+      "points": [
+        [
+          1231.4935941696167,
+          676.0962089538574
+        ],
+        [
+          1254.369546318054,
+          676.0962089538574
+        ],
+        [
+          1254.369546318054,
+          694.2387874603271
+        ],
+        [
+          1231.4935941696167,
+          694.2387874603271
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P2",
+      "score": 0.4792516231536865,
+      "points": [
+        [
+          1311.0342922210693,
+          31.03298578262329
+        ],
+        [
+          1333.0212444305419,
+          31.03298578262329
+        ],
+        [
+          1333.0212444305419,
+          46.330029773712155
+        ],
+        [
+          1311.0342922210693,
+          46.330029773712155
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P1",
+      "score": 0.4490700960159302,
+      "points": [
+        [
+          642.672382736206,
+          70.73721084594726
+        ],
+        [
+          663.0617065429688,
+          70.73721084594726
+        ],
+        [
+          663.0617065429688,
+          90.47833614349365
+        ],
+        [
+          642.672382736206,
+          90.47833614349365
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "frame_20260106_115732_0013.png",
+  "imageData": null,
+  "imageHeight": 1208,
+  "imageWidth": 1926,
+  "description": ""
+}

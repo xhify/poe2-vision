@@ -1,0 +1,98 @@
+{
+  "version": "3.3.4",
+  "flags": {},
+  "shapes": [
+    {
+      "label": "P2",
+      "score": 0.3387334942817688,
+      "points": [
+        [
+          1071.584546470642,
+          606.5809138298034
+        ],
+        [
+          1098.259687614441,
+          606.5809138298034
+        ],
+        [
+          1098.259687614441,
+          627.5238421440124
+        ],
+        [
+          1071.584546470642,
+          627.5238421440124
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P1",
+      "score": 0.28666919469833374,
+      "points": [
+        [
+          1040.5678161621092,
+          580.0647457122802
+        ],
+        [
+          1060.627989578247,
+          580.0647457122802
+        ],
+        [
+          1060.627989578247,
+          597.3036300659179
+        ],
+        [
+          1040.5678161621092,
+          597.3036300659179
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P1",
+      "score": 0.21357068419456482,
+      "points": [
+        [
+          594.3609300613404,
+          32.13909273147583
+        ],
+        [
+          615.2998174667358,
+          32.13909273147583
+        ],
+        [
+          615.2998174667358,
+          47.6648154258728
+        ],
+        [
+          594.3609300613404,
+          47.6648154258728
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "frame_20260106_115611_0005.png",
+  "imageData": null,
+  "imageHeight": 1208,
+  "imageWidth": 1926,
+  "description": ""
+}

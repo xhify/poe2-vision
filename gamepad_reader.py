@@ -27,8 +27,10 @@ class GamepadReader:
 
     @staticmethod
     def list_gamepads():
-        """Static method to list available gamepads."""
+        """Static method to list available gamepads with fresh scan."""
         try:
+            # Re-scan devices by re-initializing the DeviceManager
+            inputs.devices = inputs.DeviceManager()
             return inputs.devices.gamepads
         except Exception:
             return []

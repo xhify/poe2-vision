@@ -1,0 +1,98 @@
+{
+  "version": "3.3.4",
+  "flags": {},
+  "shapes": [
+    {
+      "label": "P1",
+      "score": 0.7517998218536377,
+      "points": [
+        [
+          1054.1109220504761,
+          320.57613315582273
+        ],
+        [
+          1074.7379247665406,
+          320.57613315582273
+        ],
+        [
+          1074.7379247665406,
+          340.8056573867798
+        ],
+        [
+          1054.1109220504761,
+          340.8056573867798
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P2",
+      "score": 0.7193508744239807,
+      "points": [
+        [
+          773.3700679779053,
+          479.2830104827881
+        ],
+        [
+          798.4780712127686,
+          479.2830104827881
+        ],
+        [
+          798.4780712127686,
+          499.17713928222656
+        ],
+        [
+          773.3700679779053,
+          499.17713928222656
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "P2",
+      "score": 0.5622689723968506,
+      "points": [
+        [
+          1310.9316164016723,
+          31.138646364212036
+        ],
+        [
+          1333.121348762512,
+          31.138646364212036
+        ],
+        [
+          1333.121348762512,
+          46.72700314521789
+        ],
+        [
+          1310.9316164016723,
+          46.72700314521789
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "frame_20260106_115813_0017.png",
+  "imageData": null,
+  "imageHeight": 1208,
+  "imageWidth": 1926,
+  "description": ""
+}
