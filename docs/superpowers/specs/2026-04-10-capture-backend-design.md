@@ -1,211 +1,211 @@
-# Capture Backend Integration Design
+# 截图后端集成设计
 
-Date: 2026-04-10
-Status: Approved for spec review
-Target branch: `master`
+日期：2026-04-10
+状态：等待用户审阅
+目标分支：`master`
 
-## Goal
+## 目标
 
-Integrate the full screenshot backend switching capability from `feature/dxcam-onnx-gui-enhance` into the current `master` branch without overwriting the newer `BotState` and GUI refactor that already exists in the working tree.
+将 `feature/dxcam-onnx-gui-enhance` 分支中的完整截图后端切换能力集成到当前 `master`，同时不覆盖当前工作区里已经存在的 `BotState` 与 GUI 重构。
 
-The delivered behavior must let the user:
+最终交付的行为需要满足：
 
-- choose a preferred capture backend in settings: `dxcam` or `mss`
-- persist that preference in settings
-- start the bot with the preferred backend
-- switch backend while the bot is running
-- automatically fall back to `mss` when `dxcam` is unavailable or fails at runtime
-- see the actual backend used at runtime in bot state and UI/log output
+- 用户可以在设置中选择首选截图后端：`dxcam` 或 `mss`
+- 该偏好可以持久化保存到设置文件
+- bot 启动时按首选后端尝试截图
+- bot 运行中可以切换截图后端
+- 当 `dxcam` 不可用或运行时失败时，自动回退到 `mss`
+- 运行时实际使用的后端能在 bot 状态和 UI / 日志中体现出来
 
-## Non-Goals
+## 非目标
 
-- no extraction of a new standalone capture module in this change
-- no redesign of the rest of the bot state model
-- no general screen capture abstraction beyond what is needed for `dxcam` and `mss`
-- no end-to-end GUI automation test for real desktop capture
+- 本次不额外拆出新的独立截图模块
+- 不重做 bot 其余状态模型
+- 不做超出 `dxcam` / `mss` 范围的通用截图抽象
+- 不做依赖真实桌面环境的端到端 GUI 自动化测试
 
-## Constraints
+## 约束
 
-- `master` already contains significant uncommitted refactors in `gui.py`, `auto_follow.py`, and related files, so direct cherry-pick is unsafe
-- implementation must preserve the current `BotState` / `BotConfig` integration pattern
-- capture code must remain safe on Windows setups where `dxcam` is not installed or cannot initialize
-- dependency declarations must stay aligned in both `pyproject.toml` and `environment.yml`
+- 当前 `master` 在 `gui.py`、`auto_follow.py` 等文件中已经存在大量未提交重构，不能直接 cherry-pick feature 分支代码
+- 实现必须保留当前 `BotState` / `BotConfig` 的集成方式
+- 在 Windows 环境中，即使未安装 `dxcam` 或初始化失败，也必须保证程序安全运行
+- 依赖声明需要同时保持 `pyproject.toml` 与 `environment.yml` 一致
 
-## Current State Summary
+## 当前状态摘要
 
-- `master` uses `mss` directly in `CaptureThread`
-- current GUI code does not expose any screenshot backend control
-- current settings defaults do not include `capture_backend`
-- feature branch code proves the desired backend behavior exists, but it is implemented against an older GUI/bot interface and cannot be applied mechanically
+- `master` 当前在 `CaptureThread` 中直接使用 `mss`
+- 当前 GUI 中没有截图后端切换入口
+- 当前默认设置中没有 `capture_backend`
+- feature 分支已经证明该能力可行，但它依赖的是旧版 GUI / bot 接口，不能直接机械合并
 
-## Proposed Design
+## 设计方案
 
-### 1. Capture Backend Model
+### 1. 截图后端模型
 
-`FollowerBot` will track two values:
+`FollowerBot` 维护两个值：
 
-- `capture_backend`: the preferred backend requested by settings or the user
-- `active_capture_backend`: the backend currently in use by the capture thread
+- `capture_backend`：设置或用户请求的首选后端
+- `active_capture_backend`：当前捕获线程实际正在使用的后端
 
-Normalization rules:
+规范化规则：
 
-- accepted values: `dxcam`, `mss`
-- any other value normalizes to `dxcam`
+- 只接受 `dxcam`、`mss`
+- 其他任意值统一规范为 `dxcam`
 
-Runtime rules:
+运行规则：
 
-- preferred `dxcam` should be attempted first
-- if `dxcam` is missing or initialization fails, capture falls back to `mss`
-- if `dxcam` fails during capture, the current run falls back to `mss`
-- fallback updates `active_capture_backend` and emits a log message
+- 当首选值为 `dxcam` 时，优先尝试 `dxcam`
+- 如果 `dxcam` 缺失或初始化失败，则自动回退到 `mss`
+- 如果 `dxcam` 在运行中截图失败，则当前运行直接回退到 `mss`
+- 发生回退时，需要同步更新 `active_capture_backend` 并写入日志
 
-### 2. CaptureThread Lifecycle Structure
+### 2. CaptureThread 生命周期结构
 
-`CaptureThread` will be reorganized internally into three responsibilities:
+`CaptureThread` 在内部整理为三个职责边界：
 
-- backend configuration: store preferred backend and expose a safe runtime update path
-- backend lifecycle: initialize and close `dxcam` / `mss` resources
-- frame acquisition: retrieve a frame from whichever backend is currently active
+- 后端配置：保存首选后端，并提供安全的运行时更新入口
+- 后端生命周期：负责 `dxcam` / `mss` 的初始化与关闭
+- 帧获取：从当前激活的后端读取图像帧
 
-The class will keep ownership of backend-specific objects such as the `dxcam` camera instance and `mss` handle. `FollowerBot` will not manipulate those objects directly.
+`CaptureThread` 继续独占管理后端对象，例如 `dxcam` camera 实例与 `mss` 句柄。`FollowerBot` 不直接操作这些底层对象。
 
-### 3. Runtime Switching Semantics
+### 3. 运行时切换语义
 
-When the bot is not running:
+当 bot 未运行时：
 
-- changing the setting updates `capture_backend`
-- no backend resources are created until bot start
+- 用户修改设置只更新 `capture_backend`
+- 直到 bot 启动前都不创建截图后端资源
 
-When the bot is running:
+当 bot 正在运行时：
 
-- changing the setting updates `capture_backend`
-- the running capture thread is asked to switch preferred backend safely
-- the capture thread closes current resources and reinitializes using the new preference
-- if the new preference is `dxcam` and initialization fails, it falls back to `mss`
+- 用户修改设置会更新 `capture_backend`
+- 正在运行的捕获线程会收到“切换首选后端”的请求
+- 捕获线程先安全释放当前资源，再按新的首选值重新初始化
+- 如果新的首选值是 `dxcam`，但初始化失败，则立即回退到 `mss`
 
-The system will not attempt automatic oscillation back to `dxcam` after fallback during the same run. Returning to `dxcam` requires a new manual switch or a restart.
+同一次运行中，系统不会在自动回退后主动再尝试切回 `dxcam`，避免来回抖动。想重新使用 `dxcam`，需要用户再次手动切换或重启 bot。
 
-### 4. Settings Integration
+### 4. 设置集成
 
-`settings_manager.py` will add:
+`settings_manager.py` 增加：
 
-- default key `capture_backend: "dxcam"`
+- 默认键 `capture_backend: "dxcam"`
 
-`settings.json` will be updated so the persisted sample/default file also contains `capture_backend`.
+`settings.json` 同步增加 `capture_backend`，使持久化样例配置与默认配置保持一致。
 
-### 5. GUI Integration
+### 5. GUI 集成
 
-`gui.py` will add a new settings control:
+`gui.py` 增加新的设置控件：
 
-- label: `截图后端 (Capture Backend):`
-- combobox values: `dxcam`, `mss`
+- 标签：`截图后端 (Capture Backend):`
+- 下拉选项：`dxcam`、`mss`
 
-GUI responsibilities:
+GUI 的职责：
 
-- initialize the combobox from persisted settings
-- apply the selected backend to `FollowerBot` during startup settings application
-- propagate runtime user changes through a dedicated callback
-- persist the new preferred backend immediately
-- append a concise log message when the preferred backend changes
+- 启动时从持久化设置初始化该下拉框
+- 在应用设置到 `FollowerBot` 时下发当前选择的后端
+- 通过独立回调处理运行时切换
+- 用户修改后立即保存新的首选后端
+- 在日志中追加简洁的后端切换提示
 
-The GUI will continue to show the preferred value in the selector. Runtime status and logs will communicate the actual backend used.
+GUI 下拉框显示的是“首选后端”；运行状态文本和日志显示的是“实际后端”。
 
-### 6. Bot State / UI Status
+### 6. Bot 状态与 UI 状态展示
 
-`FollowerBot.get_state()` will continue to expose runtime state to the GUI and must include the active capture backend value already used by the right-side status text or log pipeline.
+`FollowerBot.get_state()` 继续作为 GUI 的运行时状态来源，并需要包含当前实际使用的截图后端，以便右侧状态区域或日志链路可以读取并展示。
 
-The intended user-facing distinction is:
+用户可见的语义区分为：
 
-- settings selector = preferred backend
-- runtime status/log = active backend
+- 设置下拉框 = 首选后端
+- 运行状态 / 日志 = 实际后端
 
-### 7. Dependencies
+### 7. 依赖管理
 
-Both dependency entry points will be updated:
+两个依赖入口都要同步更新：
 
-- `pyproject.toml`: add `dxcam>=0.0.5`
-- `environment.yml`: add `dxcam>=0.0.5` under pip dependencies
+- `pyproject.toml`：增加 `dxcam>=0.0.5`
+- `environment.yml`：在 pip 依赖中增加 `dxcam>=0.0.5`
 
-This keeps local `uv`/packaging installs and conda environment installs aligned.
+这样可以保持本地基于 `uv` / 打包依赖的安装路径和 conda 环境安装路径一致。
 
-## File-Level Change Plan
+## 文件级改动计划
 
 - `auto_follow.py`
-  - add optional `dxcam` import
-  - restructure `CaptureThread` to support dual backend lifecycle
-  - add preferred/active backend state to `FollowerBot`
-  - add `set_capture_backend()` and runtime synchronization
-  - ensure bot state and logging reflect actual active backend
+  - 增加可选的 `dxcam` 导入
+  - 重构 `CaptureThread`，支持双后端生命周期
+  - 在 `FollowerBot` 中增加首选 / 实际后端状态
+  - 增加 `set_capture_backend()` 与运行时同步逻辑
+  - 确保 bot 状态和日志能反映实际后端
 - `gui.py`
-  - add capture backend label and combobox in the settings panel
-  - apply persisted backend during startup
-  - add backend change callback
-  - surface backend change logs
+  - 在设置面板中增加截图后端标签与下拉框
+  - 启动时应用持久化后端设置
+  - 增加后端切换回调
+  - 输出后端切换相关日志
 - `settings_manager.py`
-  - add `capture_backend` default
+  - 增加 `capture_backend` 默认值
 - `settings.json`
-  - add persisted backend field
+  - 增加持久化后端字段
 - `pyproject.toml`
-  - add `dxcam`
+  - 增加 `dxcam`
 - `environment.yml`
-  - add `dxcam`
+  - 增加 `dxcam`
 
-## Testing Strategy
+## 测试策略
 
-Testing will avoid real desktop capture and focus on deterministic behavior.
+测试不依赖真实桌面截图环境，重点验证可重复的确定性行为。
 
-Planned automated coverage:
+计划中的自动化覆盖：
 
-- settings defaults include `capture_backend`
-- backend normalization accepts `dxcam` and `mss` and coerces invalid input to `dxcam`
-- capture thread chooses `mss` when `dxcam` is unavailable
-- runtime switch updates preferred backend and active backend state correctly under fallback conditions
+- 默认设置包含 `capture_backend`
+- 后端规范化逻辑接受 `dxcam` 和 `mss`，并把非法值归一为 `dxcam`
+- 当 `dxcam` 不可用时，捕获线程会选择 `mss`
+- 运行时切换在回退场景下能正确更新首选后端和实际后端状态
 
-Planned non-automated verification:
+计划中的非自动化验证：
 
-- inspect GUI to confirm the backend selector is present and wired
-- verify startup applies the persisted preferred backend
-- verify log output reports fallback from `dxcam` to `mss`
+- 检查 GUI 中确实出现截图后端选择器，且事件已正确接线
+- 验证启动时会应用持久化首选后端
+- 验证日志会记录从 `dxcam` 回退到 `mss`
 
-## Risks And Mitigations
+## 风险与缓解
 
-### Risk: current uncommitted GUI refactor diverges from feature branch
+### 风险：当前未提交的 GUI 重构与 feature 分支差异较大
 
-Mitigation:
+缓解方式：
 
-- manually integrate only the capture backend behavior
-- preserve the current `BotState` / callback API used in `master`
+- 只手工移植截图后端行为
+- 保持当前 `master` 中使用的 `BotState` / 回调 API 不变
 
-### Risk: `dxcam` runtime behavior differs across machines
+### 风险：`dxcam` 在不同机器上的运行表现不一致
 
-Mitigation:
+缓解方式：
 
-- keep import optional
-- treat `dxcam` as opportunistic acceleration, not a hard dependency at runtime
-- fall back to `mss` on initialization or capture failure
+- 保持 `dxcam` 为可选导入
+- 将 `dxcam` 视为机会型加速，而不是硬性运行依赖
+- 无论初始化还是运行失败，都立即回退到 `mss`
 
-### Risk: state mismatch between preferred and active backend
+### 风险：首选后端与实际后端状态不一致
 
-Mitigation:
+缓解方式：
 
-- keep separate fields for preferred and active values
-- update active value only from capture lifecycle transitions
-- surface active value to logs/UI for diagnosis
+- 明确拆分首选值与实际值
+- 只允许截图生命周期逻辑更新实际值
+- 将实际值暴露给日志和 UI，便于诊断
 
-## Implementation Order
+## 实施顺序
 
-1. Add failing tests for settings defaults and backend normalization/fallback behavior.
-2. Implement backend state and dual-backend capture lifecycle in `auto_follow.py`.
-3. Wire settings persistence.
-4. Add GUI selector and runtime callback.
-5. Update dependency manifests.
-6. Run targeted tests and static verification.
+1. 先写失败测试，覆盖默认设置、后端规范化和回退行为。
+2. 在 `auto_follow.py` 中实现双后端状态与捕获生命周期。
+3. 接入设置持久化。
+4. 在 GUI 中加入选择器与运行时切换回调。
+5. 更新依赖清单。
+6. 跑针对性测试并做静态核对。
 
-## Acceptance Criteria
+## 验收标准
 
-- settings panel contains a `dxcam` / `mss` selector
-- backend preference survives restart through settings persistence
-- bot starts with the selected backend when possible
-- if `dxcam` is unavailable or fails, capture continues via `mss` without crashing the bot
-- runtime state/logging shows the actual backend being used
-- current `master` GUI and bot refactor remain intact
+- 设置面板中存在 `dxcam` / `mss` 选择器
+- 后端偏好在重启后仍会保留
+- bot 启动时会优先使用所选后端
+- 如果 `dxcam` 不可用或失败，bot 会继续通过 `mss` 截图而不是崩溃
+- 运行状态与日志能显示实际正在使用的后端
+- 当前 `master` 中已有的 GUI 与 bot 重构保持不被破坏
