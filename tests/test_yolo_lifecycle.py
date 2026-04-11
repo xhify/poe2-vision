@@ -332,6 +332,32 @@ class YoloLifecycleTests(unittest.TestCase):
         self.assertEqual(len(constructor_threads), 1)
         self.assertNotEqual(constructor_threads[0], main_thread_id)
 
+    def test_capture_thread_timeout_does_not_abort_delayed_success(self):
+        original_timeout = auto_follow.CaptureThread.STARTUP_TIMEOUT_SEC
+
+        def slow_success(self):
+            time.sleep(0.05)
+            self._active_backend = "mss"
+            return True
+
+        capture = auto_follow.CaptureThread(
+            {"top": 0, "left": 0, "width": 1920, "height": 1080},
+            backend="dxcam",
+        )
+
+        try:
+            auto_follow.CaptureThread.STARTUP_TIMEOUT_SEC = 0.01
+            with mock.patch.object(auto_follow.CaptureThread, "_ensure_backend", slow_success):
+                started = capture.start()
+                time.sleep(0.08)
+
+            self.assertTrue(started)
+            self.assertTrue(capture._startup_ok)
+            self.assertTrue(capture.thread is not None)
+        finally:
+            auto_follow.CaptureThread.STARTUP_TIMEOUT_SEC = original_timeout
+            capture.stop()
+
     def test_real_follower_bot_applies_capture_backend_to_running_thread(self):
         class _FakeCaptureThread:
             def __init__(self, *_args, **_kwargs):

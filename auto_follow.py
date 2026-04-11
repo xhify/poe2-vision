@@ -63,6 +63,7 @@ def normalize_capture_backend(backend):
 
 class CaptureThread:
     """Separate thread for screen capture to improve performance."""
+    STARTUP_TIMEOUT_SEC = 1.0
     
     def __init__(self, monitor, backend="dxcam", log_callback=None):
         self.monitor = monitor
@@ -191,10 +192,9 @@ class CaptureThread:
         self._startup_event = threading.Event()
         self.thread = threading.Thread(target=self._capture_loop, daemon=True)
         self.thread.start()
-        if not self._startup_event.wait(timeout=1.0):
-            self.running = False
-            self._log("Capture backend initialization timed out")
-            return False
+        if not self._startup_event.wait(timeout=self.STARTUP_TIMEOUT_SEC):
+            self._log("截图后端初始化较慢，继续等待")
+            return True
         if not self._startup_ok:
             self.running = False
             if self.thread:
