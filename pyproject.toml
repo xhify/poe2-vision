@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "customtkinter>=5.2.2",
+    "dxcam>=0.0.5",
     "inputs>=0.5",
     "mss>=10.1.0",
     "numpy>=2.3.5",

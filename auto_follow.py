@@ -9,6 +9,14 @@ import random
 import threading
 import queue
 import logging
+from bot_state import BotState, BotConfig
+
+try:
+    import dxcam
+    DXCAM_AVAILABLE = True
+except ImportError:
+    dxcam = None
+    DXCAM_AVAILABLE = False
 
 # Setup debug logging to file
 logging.basicConfig(
@@ -21,6 +29,7 @@ logging.basicConfig(
 logger = logging.getLogger('AutoFollow')
 from gamepad_reader import GamepadReader
 from overlay import GameOverlay
+from tracker import KalmanTracker
 
 # GPU Acceleration (optional)
 try:
@@ -28,41 +37,167 @@ try:
     GPU_ENABLED = CUDA_AVAILABLE
 except ImportError:
     GPU_ENABLED = False
-    print("[GPU] gpu_matcher not found, using CPU")
+    logger.warning("[GPU] gpu_matcher not found, using CPU")
 
 # Color-based detection (fast)
 from color_detector import detect_hybrid, detect_hybrid_roi
 
 # YOLO-based detection (accurate)
 try:
-    from yolo_detector import YoloDetector
+    from yolo_detector import create_detector, normalize_model_path
     YOLO_AVAILABLE = True
 except ImportError:
     YOLO_AVAILABLE = False
-    print("[YOLO] yolo_detector not available")
+    create_detector = None
+    normalize_model_path = lambda model_path=None: model_path
+    logger.warning("[YOLO] yolo_detector not available")
+
+
+def normalize_capture_backend(backend):
+    """Normalize capture backend names and fall back to dxcam."""
+    normalized = str(backend).lower() if backend is not None else "dxcam"
+    if normalized not in ("dxcam", "mss"):
+        return "dxcam"
+    return normalized
 
 
 class CaptureThread:
     """Separate thread for screen capture to improve performance."""
     
-    def __init__(self, monitor):
+    def __init__(self, monitor, backend="dxcam", log_callback=None):
         self.monitor = monitor
         self.running = False
         self.thread = None
         self.frame_queue = queue.Queue(maxsize=2)  # Keep only latest 2 frames
         self._last_frame = None  # Store last frame for manual capture
+        self.backend = normalize_capture_backend(backend)
+        self.log_callback = log_callback
+        self._camera = None
+        self._sct = None
+        self._active_backend = "mss"
+
+    def _log(self, message):
+        if self.log_callback:
+            try:
+                self.log_callback(message)
+            except Exception:
+                pass
+
+    def set_backend(self, backend):
+        """Update the preferred backend for future capture attempts."""
+        normalized = normalize_capture_backend(backend)
+        if normalized != self.backend:
+            self._close_backend_resources()
+        self.backend = normalized
+        if normalized == "mss" and self._active_backend == "dxcam":
+            self._active_backend = "mss"
+
+    def _close_backend_resources(self, backend=None):
+        """Release backend resources without changing capture policy."""
+        target = backend or self._active_backend
+        if target == "dxcam":
+            if self._camera is not None:
+                try:
+                    stop = getattr(self._camera, "stop", None)
+                    if callable(stop):
+                        stop()
+                except Exception:
+                    pass
+                self._camera = None
+        elif target == "mss":
+            if self._sct is not None:
+                try:
+                    self._sct.close()
+                except Exception:
+                    pass
+                self._sct = None
+
+    def _ensure_backend(self):
+        """Initialize or reuse the preferred capture backend."""
+        if self._active_backend == "dxcam" and self._camera is not None:
+            return True
+        if self._active_backend == "mss" and self._sct is not None:
+            return True
+
+        preferred = normalize_capture_backend(self.backend)
+
+        if preferred == "dxcam" and not DXCAM_AVAILABLE:
+            self._log("DXCAM 不可用，回退到 MSS")
+        if preferred == "dxcam" and DXCAM_AVAILABLE and dxcam is not None:
+            if self._camera is None:
+                try:
+                    self._camera = dxcam.create(output_color="RGB")
+                except Exception as exc:
+                    self._camera = None
+                    self._log(f"DXCAM 初始化失败，回退到 MSS: {exc}")
+            if self._camera is not None:
+                self._active_backend = "dxcam"
+                return True
+
+        if self._sct is None:
+            try:
+                self._sct = mss.mss()
+            except Exception as exc:
+                self._sct = None
+                self._log(f"MSS 初始化失败: {exc}")
+                return False
+
+        self._active_backend = "mss"
+        return True
+
+    def _grab_frame(self):
+        """Grab a single frame from the active backend."""
+        if not self._ensure_backend():
+            return None
+
+        try:
+            if self._active_backend == "dxcam" and self._camera is not None:
+                frame = self._camera.grab()
+                if frame is None:
+                    return None
+                img = np.array(frame)
+                if len(img.shape) == 3 and img.shape[2] == 3:
+                    img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+                return img
+
+            if self._sct is None:
+                return None
+
+            screenshot = self._sct.grab(self.monitor)
+            img = np.array(screenshot)
+            # Convert BGRA (MSS default) to BGR once here
+            if len(img.shape) == 3 and img.shape[2] == 4:
+                img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+            return img
+        except Exception as e:
+            self._log(f"截图异常: {e}")
+            if self._active_backend == "dxcam":
+                self._close_backend_resources("dxcam")
+                self.backend = "mss"
+                self._active_backend = "mss"
+                self._log("DXCAM 截图异常，已回退到 MSS")
+                self._ensure_backend()
+            else:
+                self._close_backend_resources("mss")
+            return None
         
     def start(self):
         if self.running:
-            return
+            return True
+        if not self._ensure_backend():
+            self._log("Capture backend initialization failed")
+            return False
         self.running = True
         self.thread = threading.Thread(target=self._capture_loop, daemon=True)
         self.thread.start()
+        return True
         
     def stop(self):
         self.running = False
         if self.thread:
             self.thread.join(timeout=0.5)
+        self._close_backend_resources("dxcam")
+        self._close_backend_resources("mss")
             
     def get_frame(self):
         """Get the latest frame (non-blocking). Returns None if no frame."""
@@ -77,7 +212,7 @@ class CaptureThread:
             if frame is not None:
                 self._last_frame = frame.copy()  # Save for manual capture
             return frame
-        except:
+        except Exception:
             return None
     
     def get_last_frame(self):
@@ -87,39 +222,20 @@ class CaptureThread:
         return None
             
     def _capture_loop(self):
-        sct = None
         while self.running:
-            try:
-                if sct is None:
-                    sct = mss.mss()
-                    
-                screenshot = sct.grab(self.monitor)
-                img = np.array(screenshot)
-                
-                # If queue is full, remove old frame
-                if self.frame_queue.full():
-                    try:
-                        self.frame_queue.get_nowait()
-                    except:
-                        pass
-                
-                self.frame_queue.put(img)
-            except Exception as e:
-                # Suppress repetitive thread-local errors logs if they flood
-                err_str = str(e)
-                if "_thread._local" in err_str:
-                     # This is a known MSS/threading issue, resetting MSS instance usually fixes it
-                     pass 
-                else:
-                    print(f"Capture error: {e}")
-                
-                # Critical error, reset MSS
+            img = self._grab_frame()
+            if img is None:
+                time.sleep(0.1)
+                continue
+
+            # If queue is full, remove old frame
+            if self.frame_queue.full():
                 try:
-                    if sct: sct.close()
-                except:
+                    self.frame_queue.get_nowait()
+                except queue.Empty:
                     pass
-                sct = None
-                time.sleep(0.1)  # Brief pause before retry
+
+            self.frame_queue.put(img)
                 
             time.sleep(0.015)  # Limit to ~60 FPS to save CPU/GIL for inference thread
 
@@ -132,6 +248,8 @@ class FollowerBot:
         self.smooth_factor = 0.15
         self.random_noise = 3000
         self.threshold_val = 150
+        self.ramp_distance = 500       # Distance over which speed ramps from 0 to max
+        self.lead_frames = 3           # Frames ahead to predict P1 position
         
         # State
         self.running = False
@@ -139,6 +257,8 @@ class FollowerBot:
         self.gamepad = None
         self.sct = None
         self.monitor = None
+        self.capture_backend = "dxcam"
+        self.active_capture_backend = "mss"
         
         # Templates
         self.t1 = None
@@ -156,6 +276,15 @@ class FollowerBot:
         self.p1_lost_frames = 0
         self.p2_lost_frames = 0
         self.GHOST_FRAMES = 15  # Max frames to hold direction after loss
+
+        # P1 velocity prediction history
+        from collections import deque
+        self._p1_history = deque(maxlen=5)  # Last 5 P1 positions for velocity estimation
+
+        # Button state tracking (for change-only passthrough)
+        self._prev_btn_state = {}
+        self._last_output_x = 0
+        self._last_output_y = 0
         
         # Manual Override Settings (Priority Protection)
         self.override_threshold = 3000      # Lower threshold = more sensitive (was 5000)
@@ -181,6 +310,16 @@ class FollowerBot:
         # Detection mode: "color" or "yolo"
         self.detection_mode = "color"  # Default to color detection
         self.yolo_detector = None      # Lazy-loaded YOLO detector
+        self._yolo_lock = threading.RLock()  # Protects yolo_detector access across threads
+        self._yolo_request_id = 0
+        self._yolo_loading_model_path = None
+        self._requested_yolo_model_path = normalize_model_path()
+
+        # Kalman trackers for hybrid YOLO + prediction
+        self._p1_tracker = KalmanTracker()
+        self._p2_tracker = KalmanTracker()
+        self._yolo_detect_interval = 5  # Run YOLO every N frames, predict in between
+        self._yolo_frame_counter = 0
         
         # GUI callbacks (set by GUI)
         self.gui_callback = None   # For visualization updates
@@ -193,24 +332,85 @@ class FollowerBot:
     
     def _log(self, message):
         """Log a message to GUI and/or console."""
+        logger.info(message)
         if self.log_callback:
             try:
                 self.log_callback(message)
-            except:
-                pass
-        # Also print to console for debugging when GUI not available
-        # print(message)  # Disabled to reduce terminal spam
+            except Exception as e:
+                logger.warning(f"Log callback error: {e}")
+
+    # --- BotController interface methods ---
+
+    def _yolo_is_ready(self):
+        """Thread-safe check if YOLO detector is loaded and ready."""
+        with self._yolo_lock:
+            return self.yolo_detector is not None and self.yolo_detector.is_ready()
+
+    def get_state(self) -> BotState:
+        """Return a read-only snapshot of the bot's current state."""
+        return BotState(
+            running=self.running,
+            detection_mode=self.detection_mode,
+            active_capture_backend=self.active_capture_backend,
+            gamepad_connected=self.is_gamepad_connected(),
+            yolo_ready=self._yolo_is_ready(),
+            has_capture=self.capture_thread is not None and self.capture_thread.running if self.capture_thread else False,
+            override_active=self._override_cooldown > 0,
+        )
+
+    def get_last_frame(self):
+        """Get the last captured frame (thread-safe)."""
+        if self.capture_thread:
+            return self.capture_thread.get_last_frame()
+        return None
+
+    def on_detection(self, callback):
+        """Register a callback for detection updates."""
+        self.gui_callback = callback
+
+    def on_log(self, callback):
+        """Register a callback for log messages."""
+        self.log_callback = callback
+
+    def on_gamepad_status(self, callback):
+        """Register a callback for gamepad status changes."""
+        self.add_gamepad_callback(callback)
+
+    def set_debug_enabled(self, enabled):
+        """Set debug mode on/off."""
+        self.debug_mode = enabled
+        self._log(f"Debug Mode: {self.debug_mode}")
+
+    def set_auto_save_failures(self, enabled):
+        """Set auto-save on detection failure."""
+        self.auto_save_failures = enabled
+        logger.info(f"Auto-save failures: {'ON' if enabled else 'OFF'}")
+
+    def set_capture_backend(self, backend):
+        """Set the preferred capture backend and sync the capture thread."""
+        normalized = normalize_capture_backend(backend)
+        self.capture_backend = normalized
+        if self.capture_thread:
+            self.capture_thread.set_backend(normalized)
+            self.active_capture_backend = self.capture_thread._active_backend
+        else:
+            self.active_capture_backend = normalized
+        self._log(f"截图后端设置为: {normalized.upper()}")
+
+    def set_overlay_enabled(self, enabled):
+        """Set overlay on/off (alias for update_overlay_setting)."""
+        self.update_overlay_setting(enabled)
 
     def update_overlay_setting(self, enabled):
         self.overlay_enabled = enabled
-        print(f"Overlay Enabled: {enabled}")
+        logger.info(f"Overlay Enabled: {enabled}")
         
         if enabled:
             # If bot is running but overlay not started, start it
             if self.running and not self.overlay:
                 if self.monitor:
                      geo = f"{self.monitor['width']}x{self.monitor['height']}+{self.monitor['left']}+{self.monitor['top']}"
-                     print(f"[Overlay] Dynamically starting with geometry: {geo}")
+                     logger.info(f"[Overlay] Dynamically starting with geometry: {geo}")
                      self.overlay = GameOverlay(geo)
                      self.overlay.start()
         else:
@@ -232,15 +432,15 @@ class FollowerBot:
                 if self.monitor:
                      # monitor = {'top': 500, 'left': 100, 'width': 1920, 'height': 1080}
                      geo = f"{self.monitor['width']}x{self.monitor['height']}+{self.monitor['left']}+{self.monitor['top']}"
-                     print(f"[Overlay] Starting with geometry: {geo}")
+                     logger.info(f"[Overlay] Starting with geometry: {geo}")
                      try:
                         self.overlay = GameOverlay(geo)
                         self.overlay.start()
                      except Exception as e:
-                        print(f"[Overlay] Failed to start: {e}")
+                        logger.error(f"[Overlay] Failed to start: {e}")
                         self.overlay = None
                 else:
-                    print("[Overlay] FAILED: No monitor detected.")
+                    logger.error("[Overlay] No monitor detected.")
             
             # mss thread
             # (Rest remains same)
@@ -288,12 +488,12 @@ class FollowerBot:
             self.gamepad = vg.VX360Gamepad()
             self._gamepad_connected = True
             self._notify_gamepad_status("connected", "Virtual gamepad created successfully")
-            self._log("✅ Virtual gamepad created successfully")
+            self._log("Virtual gamepad created successfully")
         except Exception as e:
             self.gamepad = None
             self._gamepad_connected = False
             self._notify_gamepad_status("error", f"Failed to create gamepad: {e}")
-            self._log(f"❌ Failed to create gamepad: {e}")
+            self._log(f"Failed to create gamepad: {e}")
     
     def add_gamepad_callback(self, callback):
         """Add callback for gamepad status changes. Callback receives (status, message)."""
@@ -321,18 +521,18 @@ class FollowerBot:
         """Attempt to reconnect the virtual gamepad."""
         self._gamepad_reconnect_count += 1
         self._notify_gamepad_status("reconnecting", f"Attempt #{self._gamepad_reconnect_count}")
-        print(f"🔄 Reconnecting gamepad (attempt #{self._gamepad_reconnect_count})...")
+        logger.warning(f"Reconnecting gamepad (attempt #{self._gamepad_reconnect_count})...")
         
         try:
             self.gamepad = vg.VX360Gamepad()
             self._gamepad_connected = True
             self._notify_gamepad_status("connected", f"Reconnected after {self._gamepad_reconnect_count} attempts")
-            print(f"✅ Gamepad reconnected!")
+            logger.info("Gamepad reconnected!")
             return True
         except Exception as e:
             self._gamepad_connected = False
             self._notify_gamepad_status("error", f"Reconnect failed: {e}")
-            print(f"❌ Reconnect failed: {e}")
+            logger.error(f"Reconnect failed: {e}")
             return False
     
     def _safe_gamepad_update(self):
@@ -359,7 +559,7 @@ class FollowerBot:
         t2_orig = cv2.imread("template_p2.png")
         
         if t1_orig is None or t2_orig is None:
-            self._log("❌ Error: Templates not found. Run pick_coords.py first.")
+            self._log("Error: Templates not found. Run pick_coords.py first.")
             return
 
         self.t1_orig = t1_orig
@@ -382,7 +582,7 @@ class FollowerBot:
             try:
                 windows = gw.getWindowsWithTitle('Path of Exile 2')
                 if not windows:
-                    print("Game window not found! Using primary monitor.")
+                    logger.warning("Game window not found! Using primary monitor.")
                     self.monitor = sct.monitors[1]
                 else:
                     win = windows[0]
@@ -394,9 +594,9 @@ class FollowerBot:
                         "width": int(win.width) - (BORDER * 2),
                         "height": int(win.height) - TITLE_BAR - BORDER
                     }
-                    print(f"Captured Game Window (Inner): {self.monitor}")
+                    logger.debug(f"Captured Game Window (Inner): {self.monitor}")
             except Exception as e:
-                print(f"Window search failed: {e}. Using primary monitor.")
+                logger.error(f"Window search failed: {e}. Using primary monitor.")
                 self.monitor = sct.monitors[1]
 
     def preprocess(self, img, mask_top_left=False):
@@ -414,19 +614,34 @@ class FollowerBot:
             
         return thresh
 
-    def update_config(self, distance, smooth, noise, threshold):
-        """Update params on the fly."""
-        self.follow_distance = distance
-        self.smooth_factor = smooth
-        self.random_noise = noise
-        
+    def update_config(self, distance=None, smooth=None, noise=None, threshold=None, config: BotConfig = None):
+        """Update params on the fly. Accepts individual args or a BotConfig object."""
+        if config is not None:
+            distance = config.follow_distance
+            smooth = config.smooth_factor
+            noise = config.random_noise
+            threshold = config.threshold
+            # Also apply override settings from config
+            self.update_override_config(
+                threshold=config.override_threshold,
+                cooldown=config.override_cooldown,
+                blend=config.override_blend
+            )
+
+        if distance is not None:
+            self.follow_distance = distance
+        if smooth is not None:
+            self.smooth_factor = smooth
+        if noise is not None:
+            self.random_noise = noise
+
         # If threshold changed, re-process templates
-        if threshold != self.threshold_val:
+        if threshold is not None and threshold != self.threshold_val:
             self.threshold_val = threshold
             if hasattr(self, 't1_orig'):
                 self.t1 = self.preprocess(self.t1_orig)
                 self.t2 = self.preprocess(self.t2_orig)
-                print(f"Config Updated: Threshold -> {self.threshold_val}")
+                logger.info(f"Config Updated: Threshold -> {self.threshold_val}")
 
     def update_override_config(self, threshold=None, cooldown=None, blend=None):
         """Update manual override settings on the fly."""
@@ -436,87 +651,92 @@ class FollowerBot:
             self.override_cooldown_time = cooldown
         if blend is not None:
             self.override_blend_time = blend
-        print(f"Override Config Updated: Threshold={self.override_threshold}, Cooldown={self.override_cooldown_time}s, Blend={self.override_blend_time}s")
+        logger.info(f"Override Config Updated: Threshold={self.override_threshold}, Cooldown={self.override_cooldown_time}s, Blend={self.override_blend_time}s")
 
-    def set_detection_mode(self, mode):
-        """Set detection mode: 'color' or 'yolo'."""
-        if mode == "yolo":
-            if not YOLO_AVAILABLE:
-                print("[YOLO] YOLO detector not available, staying on color mode")
-                return False
-            
-            # Lazy-load YOLO detector
-            if self.yolo_detector is None:
-                print("[YOLO] Loading YOLO model...")
-                self.yolo_detector = YoloDetector()
-                if not self.yolo_detector.is_ready():
-                    print("[YOLO] Failed to load model, staying on color mode")
-                    return False
-            
-            self.detection_mode = "yolo"
-            print("[YOLO] Detection mode: YOLO")
-            return True
-        else:
-            self.detection_mode = "color"
-            print("[COLOR] Detection mode: Color")
-            return True
-    
     def get_detection_mode(self):
         """Get current detection mode."""
         return self.detection_mode
 
-    def _load_yolo_async(self, model_path=None):
+    def _build_yolo_detector(self, model_path=None):
+        """Create a detector using the configured backend selection rules."""
+        return create_detector(model_path)
+
+    def _finish_yolo_load(self, detector, model_path, request_id):
+        """Apply a completed YOLO load if it is still the latest request."""
+        with self._yolo_lock:
+            if request_id != self._yolo_request_id:
+                logger.info(f"[YOLO] Discarding stale model load: {model_path}")
+                return False
+
+            self._yolo_loading_model_path = None
+            self._requested_yolo_model_path = model_path
+
+            if detector is not None and detector.is_ready():
+                self.yolo_detector = detector
+                self.detection_mode = "yolo"
+                logger.info(f"[YOLO] Detection mode: YOLO ({model_path})")
+                return True
+
+            logger.error(f"[YOLO] Model load failed: {model_path}")
+            return False
+
+    def _load_yolo_async(self, model_path=None, request_id=None):
         """Load YOLO model in a background thread."""
         try:
-            print(f"[YOLO] Starting background model loading... Path: {model_path or 'Default'}")
-            # If we are reloading a new model, force re-creation
-            self.yolo_detector = YoloDetector(model_path)
-            if self.yolo_detector.is_ready():
-                 print("[YOLO] Model loaded successfully in background.")
-                 self.detection_mode = "yolo"
-            else:
-                 print("[YOLO] Background load failed.")
+            logger.info(f"[YOLO] Starting background model loading... Path: {model_path or 'Default'}")
+            detector = self._build_yolo_detector(model_path)
+            if self._finish_yolo_load(detector, model_path, request_id):
+                logger.info("[YOLO] Model loaded successfully in background.")
         except Exception as e:
-            print(f"[YOLO] Background load error: {e}")
+            logger.error(f"[YOLO] Background load error: {e}")
 
     def set_detection_mode(self, mode, model_path=None):
         """Set detection mode: 'color' or 'yolo'. Optional model_path for YOLO."""
         if mode == "yolo":
             if not YOLO_AVAILABLE:
-                print("[YOLO] YOLO detector not available, staying on color mode")
+                logger.error("[YOLO] YOLO detector not available, staying on color mode")
                 return False
-            
-            # Check if we need to load/reload
-            # Reload if: Detector is None OR (Detector exists AND specific path requested AND path differs)
-            should_load = False
-            if self.yolo_detector is None:
-                should_load = True
-            elif model_path is not None and self.yolo_detector.model_path != model_path:
-                 should_load = True
-                 print(f"[YOLO] Switching model to: {model_path}")
 
-            if should_load:
+            requested_model_path = normalize_model_path(model_path)
+            with self._yolo_lock:
+                current_model_path = getattr(self.yolo_detector, "model_path", None)
+                if self.yolo_detector and self.yolo_detector.is_ready() and current_model_path == requested_model_path:
+                    self._requested_yolo_model_path = requested_model_path
+                    self._yolo_loading_model_path = None
+                    self.detection_mode = "yolo"
+                    logger.info(f"[YOLO] Detection mode: YOLO ({requested_model_path})")
+                    return True
+
+                if self._yolo_loading_model_path == requested_model_path:
+                    logger.info(f"[YOLO] Model already loading: {requested_model_path}")
+                    return True
+
+                self._yolo_request_id += 1
+                request_id = self._yolo_request_id
+                self._requested_yolo_model_path = requested_model_path
+                self._yolo_loading_model_path = requested_model_path
+
+            logger.info(f"[YOLO] Switching model to: {requested_model_path}")
+            if threading.current_thread() is threading.main_thread():
                 # If calling from GUI thread, do this async to avoid freeze
-                if threading.current_thread() is threading.main_thread():
-                     print("[YOLO] Triggering async model load...")
-                     threading.Thread(target=self._load_yolo_async, args=(model_path,), daemon=True).start()
-                     # Return True immediately, but mode will update when loaded
-                     return True
-                else:
-                    # Blocking load if already in a worker thread
-                    print("[YOLO] Loading YOLO model (blocking)...")
-                    self.yolo_detector = YoloDetector(model_path)
-            
-            if self.yolo_detector and self.yolo_detector.is_ready():
-                self.detection_mode = "yolo"
-                print("[YOLO] Detection mode: YOLO")
+                logger.info("[YOLO] Triggering async model load...")
+                threading.Thread(
+                    target=self._load_yolo_async,
+                    args=(requested_model_path, request_id),
+                    daemon=True,
+                ).start()
                 return True
-            else:
-                 print("[YOLO] Keep waiting for async load...")
-                 return True # Return true as async load is pending
+
+            # Blocking load if already in a worker thread
+            logger.info("[YOLO] Loading YOLO model (blocking)...")
+            detector = self._build_yolo_detector(requested_model_path)
+            return self._finish_yolo_load(detector, requested_model_path, request_id)
         else:
+            with self._yolo_lock:
+                self._yolo_request_id += 1
+                self._yolo_loading_model_path = None
             self.detection_mode = "color"
-            print("[COLOR] Detection mode: Color")
+            logger.info("[COLOR] Detection mode: Color")
             return True
 
     def start(self, controller_index=None):
@@ -528,24 +748,37 @@ class FollowerBot:
                 try:
                     self.physical_reader = GamepadReader(controller_index)
                     if self.physical_reader.start():
-                        print(f"Physical Passthrough Active on Index {controller_index}")
+                        logger.info(f"Physical Passthrough Active on Index {controller_index}")
                     else:
-                        print("Failed to start Physical Reader")
+                        logger.error("Failed to start Physical Reader")
                         self.physical_reader = None
                 except Exception as e:
-                    print(f"Physical Reader Error: {e}")
+                    logger.error(f"Physical Reader Error: {e}")
                     self.physical_reader = None
             
             # Start capture thread for parallel screenshot capture
             if self.monitor:
-                self.capture_thread = CaptureThread(self.monitor)
-                self.capture_thread.start()
-                print("[Perf] Capture thread started.")
+                self.capture_thread = CaptureThread(
+                    self.monitor,
+                    backend=self.capture_backend,
+                    log_callback=self._log,
+                )
+                capture_started = self.capture_thread.start()
+                if not capture_started:
+                    self._log("截图初始化失败，Bot 未启动")
+                    self.capture_thread = None
+                    if self.physical_reader:
+                        self.physical_reader.stop()
+                        self.physical_reader = None
+                    self.running = False
+                    return
+                self.active_capture_backend = self.capture_thread._active_backend
+                logger.info("[Perf] Capture thread started.")
             
             # Start main processing loop
             self.thread = threading.Thread(target=self._loop, daemon=True)
             self.thread.start()
-            print("Bot Started.")
+            logger.info("Bot Started.")
 
     def stop(self):
         self.running = False
@@ -579,7 +812,7 @@ class FollowerBot:
         fps_timer = time.time()
         current_fps = 0.0
         
-        print("Follower Loop Running...")
+        logger.info("Follower Loop Running...")
         
         while self.running:
             start_time = time.time()
@@ -627,6 +860,7 @@ class FollowerBot:
             img = None
             if self.capture_thread:
                 img = self.capture_thread.get_frame()
+                self.active_capture_backend = self.capture_thread._active_backend
             
             t_capture = time.time() - t0
             
@@ -636,24 +870,37 @@ class FollowerBot:
             
             # --- Detection based on current mode ---
             t3_start = time.time()
-            
-            if self.detection_mode == "yolo" and self.yolo_detector and self.yolo_detector.is_ready():
-                # YOLO detection - Convert BGRA to BGR if needed
-                img_for_yolo = img
-                if img.shape[2] == 4:
-                    img_for_yolo = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
-                
-                p1_pos, p1_conf, p2_pos, p2_conf = self.yolo_detector.detect(img_for_yolo, conf_threshold=0.4)
+
+            if self.detection_mode == "yolo" and self._yolo_is_ready():
+                # YOLO + Kalman hybrid: run YOLO every N frames, predict in between
+                self._yolo_frame_counter += 1
+                run_yolo = (self._yolo_frame_counter >= self._yolo_detect_interval
+                            or not self._p1_tracker.is_tracking
+                            or not self._p2_tracker.is_tracking)
+
+                if run_yolo:
+                    self._yolo_frame_counter = 0
+                    with self._yolo_lock:
+                        raw_p1, p1_conf, raw_p2, p2_conf = self.yolo_detector.detect(img, conf_threshold=0.4)
+                    # Feed measurements into Kalman trackers
+                    p1_pos = self._p1_tracker.update(raw_p1)
+                    p2_pos = self._p2_tracker.update(raw_p2)
+                else:
+                    # Predict-only frame (no YOLO inference — very fast)
+                    p1_pos = self._p1_tracker.update(None)
+                    p2_pos = self._p2_tracker.update(None)
+                    p1_conf = 0.5 if p1_pos else 0.0  # Predicted confidence
+                    p2_conf = 0.5 if p2_pos else 0.0
             else:
                 # Color-based hybrid detection with ROI around last known positions
                 p1_pos, p1_conf, p2_pos, p2_conf = detect_hybrid_roi(
-                    img, self.t1, self.t2, 
-                    p1_prev=self.last_p1_pos, 
-                    p2_prev=self.last_p2_pos, 
-                    roi_size=400, 
+                    img, self.t1, self.t2,
+                    p1_prev=self.last_p1_pos,
+                    p2_prev=self.last_p2_pos,
+                    roi_size=400,
                     threshold=0.45
                 )
-            
+
             # --- Tracking & Inertia Logic ---
             # Update P1 state
             p1_detected_now = p1_pos is not None
@@ -662,8 +909,8 @@ class FollowerBot:
                 self.p1_lost_frames = 0
             else:
                 self.p1_lost_frames += 1
-                p1_pos = self.last_p1_pos  # Ghosting: use last known
-                
+                p1_pos = self.last_p1_pos  # Fallback: use last known
+
             # Update P2 state
             p2_detected_now = p2_pos is not None
             if p2_pos:
@@ -671,7 +918,7 @@ class FollowerBot:
                 self.p2_lost_frames = 0
             else:
                 self.p2_lost_frames += 1
-                p2_pos = self.last_p2_pos  # Ghosting: use last known
+                p2_pos = self.last_p2_pos  # Fallback: use last known
             
             # --- Auto-save on detection failure ---
             # Save screenshot when detection fails (once per failure, rate limited)
@@ -691,7 +938,7 @@ class FollowerBot:
                     cv2.imwrite(filename, img)
                     self._last_save_time = now
                     logger.warning(f"DETECTION LOST | {'+'.join(lost_who)} | Saved: {filename}")
-                    print(f"[SAVE] Detection failure captured: {filename}")
+                    logger.info(f"[SAVE] Detection failure captured: {filename}")
                 
                 # Update detection state for next frame
                 self._p1_was_detected = p1_detected_now
@@ -717,17 +964,29 @@ class FollowerBot:
             target_x = 0
             target_y = 0
             if p1_pos and p2_pos and self.p1_lost_frames < self.GHOST_FRAMES and self.p2_lost_frames < self.GHOST_FRAMES:
-                dx = p1_pos[0] - p2_pos[0]
-                dy = p1_pos[1] - p2_pos[1]
+                # --- Velocity prediction: aim where P1 is going ---
+                aim_p1 = p1_pos
+                if p1_detected_now:
+                    self._p1_history.append(p1_pos)
+                if len(self._p1_history) >= 2:
+                    # Estimate P1 velocity from recent history
+                    vx = self._p1_history[-1][0] - self._p1_history[-2][0]
+                    vy = self._p1_history[-1][1] - self._p1_history[-2][1]
+                    aim_p1 = (p1_pos[0] + vx * self.lead_frames,
+                              p1_pos[1] + vy * self.lead_frames)
+
+                dx = aim_p1[0] - p2_pos[0]
+                dy = aim_p1[1] - p2_pos[1]
                 dist = np.sqrt(dx*dx + dy*dy)
 
                 if dist > self.follow_distance:
                     norm_x = dx / dist
                     norm_y = dy / dist
-                    target_x = norm_x * self.max_speed
-                    target_y = -norm_y * self.max_speed  # Gamepad Y is inverted
-                    target_x += random.randint(-self.random_noise, self.random_noise)
-                    target_y += random.randint(-self.random_noise, self.random_noise)
+                    # --- Distance-proportional speed ramp ---
+                    speed = min(self.max_speed,
+                                self.max_speed * (dist - self.follow_distance) / self.ramp_distance)
+                    target_x = norm_x * speed
+                    target_y = -norm_y * speed  # Gamepad Y is inverted
             
             # Smoothing for auto-follow
             curr_x += (target_x - curr_x) * self.smooth_factor
@@ -741,16 +1000,19 @@ class FollowerBot:
                     frame_to_send = img if fps_counter % 3 == 0 else None
                     log_msg = None
                     if fps_counter % 30 == 0:
-                        log_msg = f"Detect:{t_detect*1000:.1f}ms | P1:{p1_conf:.2f} P2:{p2_conf:.2f}"
+                        log_msg = (
+                            f"截图:{self.active_capture_backend.upper()} | "
+                            f"Detect:{t_detect*1000:.1f}ms | P1:{p1_conf:.2f} P2:{p2_conf:.2f}"
+                        )
                     self.gui_callback(frame_to_send, p1_pos, p1_conf, p2_pos, p2_conf, (auto_x, auto_y), log_msg)
                 except Exception as e:
-                    pass  # Ignore callback errors
+                    logger.warning(f"GUI callback error: {e}")
 
             if override_active and phy_state:
                 # --- MANUAL OVERRIDE MODE ---
-                # Decrement cooldown timer
+                # Decrement cooldown timer using actual elapsed time
                 if self._override_cooldown > 0:
-                    self._override_cooldown -= 0.016  # ~60fps frame time
+                    self._override_cooldown -= elapsed
                 
                 # Determine manual input (current stick or last stored)
                 mag = np.sqrt(manual_x**2 + manual_y**2)
@@ -791,11 +1053,6 @@ class FollowerBot:
                     final_y = random.randint(-300, 300)
                 
                 # RATE LIMITING: Only apply to AUTO mode, bypass for MANUAL override
-                # This ensures manual input is responsive without artificial delay
-                if not hasattr(self, '_last_output_x'):
-                    self._last_output_x = 0
-                    self._last_output_y = 0
-                
                 if not override_active:
                     # Only rate-limit in auto mode to prevent jerky auto-follow
                     MAX_DELTA = 5000  # Max change per frame
@@ -815,53 +1072,47 @@ class FollowerBot:
                 # DEBUG LOGGING - Gamepad output with override status
                 logger.debug(f"OUTPUT | Joystick:({final_x}, {final_y}) | Override:{override_active} Cooldown:{self._override_cooldown:.2f}s")
                 
-                # Passthrough Buttons (Simple 1:1)
+                # Passthrough Buttons — only call press/release on state change
                 if phy_state:
-                    # Face buttons
-                    if phy_state.get("BTN_SOUTH"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_A)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_A)
-                    
-                    if phy_state.get("BTN_EAST"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_B)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_B)
-                    
-                    if phy_state.get("BTN_WEST"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_X)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_X)
-                    
-                    if phy_state.get("BTN_NORTH"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_Y)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_Y)
-                    
-                    # Start / Select (Back) - Now enabled for passthrough
-                    if phy_state.get("BTN_START"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_START)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_START)
-                    
-                    if phy_state.get("BTN_SELECT"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_BACK)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_BACK)
-                    
-                    # Bumpers (LB/RB)
-                    if phy_state.get("BTN_TL"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_SHOULDER)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_SHOULDER)
-                    
-                    if phy_state.get("BTN_TR"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_SHOULDER)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_SHOULDER)
-                    
-                    # Thumb buttons (L3/R3)
-                    if phy_state.get("BTN_THUMBL"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_THUMB)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_THUMB)
-                    
-                    if phy_state.get("BTN_THUMBR"): self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_THUMB)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_THUMB)
-                    
-                    # D-Pad
+                    _BTN_MAP = [
+                        ("BTN_SOUTH", vg.XUSB_BUTTON.XUSB_GAMEPAD_A),
+                        ("BTN_EAST", vg.XUSB_BUTTON.XUSB_GAMEPAD_B),
+                        ("BTN_WEST", vg.XUSB_BUTTON.XUSB_GAMEPAD_X),
+                        ("BTN_NORTH", vg.XUSB_BUTTON.XUSB_GAMEPAD_Y),
+                        ("BTN_START", vg.XUSB_BUTTON.XUSB_GAMEPAD_START),
+                        ("BTN_SELECT", vg.XUSB_BUTTON.XUSB_GAMEPAD_BACK),
+                        ("BTN_TL", vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_SHOULDER),
+                        ("BTN_TR", vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_SHOULDER),
+                        ("BTN_THUMBL", vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_THUMB),
+                        ("BTN_THUMBR", vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_THUMB),
+                    ]
+                    for phy_key, vg_btn in _BTN_MAP:
+                        pressed = bool(phy_state.get(phy_key))
+                        prev = self._prev_btn_state.get(phy_key)
+                        if pressed != prev:
+                            if pressed:
+                                self.gamepad.press_button(vg_btn)
+                            else:
+                                self.gamepad.release_button(vg_btn)
+                            self._prev_btn_state[phy_key] = pressed
+
+                    # D-Pad (state-change based)
                     dpad_x = phy_state.get("ABS_HAT0X", 0)
                     dpad_y = phy_state.get("ABS_HAT0Y", 0)
-                    if dpad_x < 0: self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_LEFT)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_LEFT)
-                    if dpad_x > 0: self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT)
-                    if dpad_y < 0: self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_UP)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_UP)
-                    if dpad_y > 0: self.gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_DOWN)
-                    else: self.gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_DOWN)
+                    _DPAD_MAP = [
+                        ("DPAD_L", dpad_x < 0, vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_LEFT),
+                        ("DPAD_R", dpad_x > 0, vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT),
+                        ("DPAD_U", dpad_y < 0, vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_UP),
+                        ("DPAD_D", dpad_y > 0, vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_DOWN),
+                    ]
+                    for key, pressed, vg_btn in _DPAD_MAP:
+                        prev = self._prev_btn_state.get(key)
+                        if pressed != prev:
+                            if pressed:
+                                self.gamepad.press_button(vg_btn)
+                            else:
+                                self.gamepad.release_button(vg_btn)
+                            self._prev_btn_state[key] = pressed
 
                     # Triggers
                     self.gamepad.left_trigger(value=phy_state.get("ABS_Z", 0))    # 0-255
@@ -899,7 +1150,7 @@ class FollowerBot:
             
             # Visual Debug
             if hasattr(self, 'debug_mode') and self.debug_mode:
-                debug_img = cv2.cvtColor(img_proc, cv2.COLOR_GRAY2BGR)
+                debug_img = img.copy() if len(img.shape) == 3 else cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
                 
                 # Draw boxes
                 if p1_pos:

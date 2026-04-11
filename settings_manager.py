@@ -4,6 +4,7 @@ Saves and loads configuration to/from JSON file.
 """
 import json
 import os
+import threading
 from typing import Any, Dict, Optional
 
 # Default settings
@@ -23,6 +24,7 @@ DEFAULT_SETTINGS = {
     
     # UI state
     "controller_index": 0,
+    "capture_backend": "dxcam",
     "overlay_enabled": False,
     "debug_enabled": False,
     "auto_save_failures": True,  # Auto-save screenshots when detection fails
@@ -35,6 +37,9 @@ class SettingsManager:
     def __init__(self, filepath: str = "settings.json"):
         self.filepath = filepath
         self._settings: Dict[str, Any] = DEFAULT_SETTINGS.copy()
+        self._save_timer: threading.Timer = None
+        self._save_delay = 0.5  # Debounce: coalesce writes within 500ms
+        self._timer_lock = threading.Lock()  # Protects _save_timer access
         self._load()
     
     def _load(self) -> None:
@@ -68,17 +73,26 @@ class SettingsManager:
         """Get a setting value."""
         return self._settings.get(key, default if default is not None else DEFAULT_SETTINGS.get(key))
     
+    def _save_debounced(self) -> None:
+        """Schedule a debounced save — coalesces rapid writes into one disk I/O."""
+        with self._timer_lock:
+            if self._save_timer is not None:
+                self._save_timer.cancel()
+            self._save_timer = threading.Timer(self._save_delay, self.save)
+            self._save_timer.daemon = True
+            self._save_timer.start()
+
     def set(self, key: str, value: Any, auto_save: bool = True) -> None:
-        """Set a setting value and optionally save."""
+        """Set a setting value and optionally save (debounced)."""
         self._settings[key] = value
         if auto_save:
-            self.save()
-    
+            self._save_debounced()
+
     def set_many(self, settings: Dict[str, Any], auto_save: bool = True) -> None:
-        """Set multiple settings at once."""
+        """Set multiple settings at once (debounced)."""
         self._settings.update(settings)
         if auto_save:
-            self.save()
+            self._save_debounced()
     
     def get_all(self) -> Dict[str, Any]:
         """Get all current settings."""

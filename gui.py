@@ -3,12 +3,16 @@ import threading
 import time
 import os
 import random
+import logging
 import cv2
 import numpy as np
 from PIL import Image, ImageTk
 from auto_follow import FollowerBot
 from gamepad_reader import GamepadReader
 from settings_manager import get_settings
+from design_system import Colors, Fonts, Spacing, Size
+
+logger = logging.getLogger('GUI')
 
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
@@ -18,9 +22,9 @@ class App(ctk.CTk):
         super().__init__()
 
         self.title("PoE 2 自动跟随助手")
-        self.geometry("950x750")  # Wider for two-column layout
-        self.resizable(True, True)  # Allow user to resize window
-        self.minsize(800, 600)  # Set minimum size
+        self.geometry(f"{Size.DEFAULT_WINDOW_W}x{Size.DEFAULT_WINDOW_H}")
+        self.resizable(True, True)
+        self.minsize(Size.MIN_WINDOW_W, Size.MIN_WINDOW_H)
 
         # Load settings
         self.settings = get_settings()
@@ -28,9 +32,9 @@ class App(ctk.CTk):
         # Initialize Bot
         self.bot = FollowerBot()
         
-        # Register GUI callbacks
-        self.bot.gui_callback = self._on_detection_update
-        self.bot.log_callback = self._on_log_message
+        # Register GUI callbacks via BotController interface
+        self.bot.on_detection(self._on_detection_update)
+        self.bot.on_log(self._on_log_message)
         
         # Apply loaded settings to bot
         self._apply_settings_to_bot()
@@ -41,44 +45,51 @@ class App(ctk.CTk):
         self.grid_rowconfigure(0, weight=1)
 
         # === LEFT PANEL: Settings ===
-        self.frame_left = ctk.CTkFrame(self, width=380)
-        self.frame_left.grid(row=0, column=0, padx=(10, 5), pady=10, sticky="nsew")
+        self.frame_left = ctk.CTkFrame(self, width=Size.LEFT_PANEL_WIDTH)
+        self.frame_left.grid(row=0, column=0, padx=(Spacing.MD, Spacing.SM), pady=Spacing.MD, sticky="nsew")
         self.frame_left.grid_propagate(False)
         self.frame_left.grid_columnconfigure(0, weight=1)
 
-        # Title (in left panel)
-        self.label_title = ctk.CTkLabel(self.frame_left, text="P2 自动跟随助手", font=("Microsoft YaHei", 20, "bold"))
-        self.label_title.grid(row=0, column=0, padx=10, pady=(10, 5))
+        # Title
+        self.label_title = ctk.CTkLabel(self.frame_left, text="P2 自动跟随助手", font=Fonts.TITLE_1)
+        self.label_title.grid(row=0, column=0, padx=Spacing.MD, pady=(Spacing.MD, Spacing.XS))
 
-        # Status
-        self.label_status = ctk.CTkLabel(self.frame_left, text="状态: 已停止", text_color="red", font=("Microsoft YaHei", 14))
-        self.label_status.grid(row=1, column=0, padx=10, pady=(0, 5))
-        
-        # Gamepad Connection Status
+        # Status row
+        status_frame = ctk.CTkFrame(self.frame_left, fg_color="transparent")
+        status_frame.grid(row=1, column=0, padx=Spacing.MD, pady=(0, Spacing.SM), sticky="ew")
+        status_frame.grid_columnconfigure(0, weight=1)
+
+        self.label_status = ctk.CTkLabel(status_frame, text="● 已停止", text_color=Colors.ERROR, font=Fonts.BODY_SMALL)
+        self.label_status.grid(row=0, column=0, sticky="w")
+
+        _gp_connected = self.bot.get_state().gamepad_connected
         self.label_gamepad_status = ctk.CTkLabel(
-            self.frame_left, 
-            text="🎮 虚拟手柄: 已连接" if self.bot.is_gamepad_connected() else "🎮 虚拟手柄: 未连接",
-            text_color="green" if self.bot.is_gamepad_connected() else "red",
-            font=("Microsoft YaHei", 11)
+            status_frame,
+            text="● 手柄已连接" if _gp_connected else "● 手柄未连接",
+            text_color=Colors.SUCCESS if _gp_connected else Colors.ERROR,
+            font=Fonts.BODY_SMALL,
         )
-        self.label_gamepad_status.grid(row=2, column=0, padx=10, pady=(0, 10))
-        
-        # Register gamepad status callback
-        self.bot.add_gamepad_callback(self._on_gamepad_status_change)
+        self.label_gamepad_status.grid(row=0, column=1, sticky="e")
+
+        self.bot.on_gamepad_status(self._on_gamepad_status_change)
 
         # Start/Stop Button
-        self.btn_toggle = ctk.CTkButton(self.frame_left, text="启动 / Start", command=self.toggle_bot, height=40, font=("Microsoft YaHei", 14, "bold"), fg_color="green", hover_color="darkgreen")
-        self.btn_toggle.grid(row=3, column=0, padx=20, pady=5, sticky="ew")
+        self.btn_toggle = ctk.CTkButton(
+            self.frame_left, text="▶ 启动", command=self.toggle_bot,
+            height=Size.BUTTON_LG, font=Fonts.BUTTON,
+            fg_color=Colors.SUCCESS, hover_color=Colors.SUCCESS_HOVER,
+        )
+        self.btn_toggle.grid(row=3, column=0, padx=Spacing.XL, pady=Spacing.SM, sticky="ew")
 
         # --- Settings Frame (Scrollable) ---
-        self.frame_settings = ctk.CTkScrollableFrame(self.frame_left, height=500)
-        self.frame_settings.grid(row=4, column=0, padx=10, pady=10, sticky="nsew")
+        self.frame_settings = ctk.CTkScrollableFrame(self.frame_left)
+        self.frame_settings.grid(row=4, column=0, padx=Spacing.SM, pady=Spacing.SM, sticky="nsew")
         self.frame_left.grid_rowconfigure(4, weight=1)
         self.frame_settings.grid_columnconfigure(0, weight=1)
 
         # Controller Selection
-        self.lbl_ctrl = ctk.CTkLabel(self.frame_settings, text=f"监听手柄 (Input Controller):", font=("Microsoft YaHei", 12))
-        self.lbl_ctrl.grid(row=0, column=0, padx=10, pady=(10, 0), sticky="w")
+        self.lbl_ctrl = ctk.CTkLabel(self.frame_settings, text="监听手柄 (Input Controller):", font=Fonts.BODY)
+        self.lbl_ctrl.grid(row=0, column=0, padx=Spacing.MD, pady=(Spacing.MD, 0), sticky="w")
         
         # Controller selection frame (combobox + refresh button)
         self.frame_ctrl = ctk.CTkFrame(self.frame_settings, fg_color="transparent")
@@ -93,7 +104,7 @@ class App(ctk.CTk):
         self.combo_ctrl = ctk.CTkComboBox(self.frame_ctrl, values=ctrl_names, command=self._on_controller_change)
         self.combo_ctrl.grid(row=0, column=0, padx=(0, 5), sticky="ew")
         
-        self.btn_refresh_ctrl = ctk.CTkButton(self.frame_ctrl, text="🔄", width=35, command=self._refresh_gamepad_list, font=("Segoe UI Emoji", 14))
+        self.btn_refresh_ctrl = ctk.CTkButton(self.frame_ctrl, text="Refresh", width=60, command=self._refresh_gamepad_list, font=Fonts.BODY_SMALL)
         self.btn_refresh_ctrl.grid(row=0, column=1, padx=0)
         
         # Restore saved controller selection
@@ -104,8 +115,8 @@ class App(ctk.CTk):
             self.combo_ctrl.set(ctrl_names[0])
 
         # Detection Mode Selection
-        self.lbl_detection = ctk.CTkLabel(self.frame_settings, text=f"检测方式 (Detection Mode):", font=("Microsoft YaHei", 12))
-        self.lbl_detection.grid(row=2, column=0, padx=10, pady=(10, 0), sticky="w")
+        self.lbl_detection = ctk.CTkLabel(self.frame_settings, text="检测方式 (Detection Mode):", font=Fonts.BODY)
+        self.lbl_detection.grid(row=2, column=0, padx=Spacing.MD, pady=(Spacing.MD, 0), sticky="w")
         
         detection_modes = ["颜色检测 (Color)", "YOLO 神经网络"]
         self.combo_detection = ctk.CTkComboBox(self.frame_settings, values=detection_modes, command=self._on_detection_mode_change)
@@ -119,7 +130,7 @@ class App(ctk.CTk):
             self.combo_detection.set(detection_modes[0])
 
         # YOLO Model Selection (Dynamic)
-        self.lbl_model = ctk.CTkLabel(self.frame_settings, text=f"YOLO 模型 (Model File):", font=("Microsoft YaHei", 12))
+        self.lbl_model = ctk.CTkLabel(self.frame_settings, text=f"YOLO 模型 (Model File):", font=Fonts.BODY)
         self.lbl_model.grid(row=4, column=0, padx=10, pady=(10, 0), sticky="w")
         
         self.combo_model = ctk.CTkComboBox(self.frame_settings, values=["Default"], command=self._on_model_change)
@@ -131,85 +142,122 @@ class App(ctk.CTk):
         if saved_model in self.combo_model._values:
              self.combo_model.set(saved_model)
 
+        # --- Detection Parameters Section ---
+        self.lbl_detect_section = ctk.CTkLabel(self.frame_settings, text="━━ 检测参数 ━━", font=Fonts.SECTION, text_color=Colors.SECTION_HEADER)
+        self.lbl_detect_section.grid(row=6, column=0, padx=10, pady=(10, 5), sticky="w")
+
         thresh_val = self.settings.get("threshold", 150)
-        self.lbl_thresh = ctk.CTkLabel(self.frame_settings, text=f"识别阈值 (Threshold): {thresh_val}", font=("Microsoft YaHei", 12))
-        self.lbl_thresh.grid(row=6, column=0, padx=10, pady=(10, 0), sticky="w")
-        
+        self.lbl_thresh = ctk.CTkLabel(self.frame_settings, text=f"识别阈值 (Threshold): {thresh_val}", font=Fonts.BODY)
+        self.lbl_thresh.grid(row=7, column=0, padx=10, pady=(5, 0), sticky="w")
+
         self.slider_thresh = ctk.CTkSlider(self.frame_settings, from_=0, to=255, command=self.update_params)
         self.slider_thresh.set(thresh_val)
-        self.slider_thresh.grid(row=7, column=0, padx=10, pady=(0, 10), sticky="ew")
+        self.slider_thresh.grid(row=8, column=0, padx=10, pady=(0, 10), sticky="ew")
+
+        # --- Follow Parameters Section ---
+        self.lbl_follow_section = ctk.CTkLabel(self.frame_settings, text="━━ 跟随参数 ━━", font=Fonts.SECTION, text_color=Colors.SECTION_HEADER)
+        self.lbl_follow_section.grid(row=9, column=0, padx=10, pady=(10, 5), sticky="w")
 
         # Distance - use saved value
         dist_val = self.settings.get("follow_distance", 150)
-        self.lbl_dist = ctk.CTkLabel(self.frame_settings, text=f"跟随距离 (Distance): {dist_val}", font=("Microsoft YaHei", 12))
-        self.lbl_dist.grid(row=6, column=0, padx=10, pady=(10, 0), sticky="w")
-        
+        self.lbl_dist = ctk.CTkLabel(self.frame_settings, text=f"跟随距离 (Distance): {dist_val}", font=Fonts.BODY)
+        self.lbl_dist.grid(row=10, column=0, padx=10, pady=(5, 0), sticky="w")
+
         self.slider_dist = ctk.CTkSlider(self.frame_settings, from_=50, to=500, command=self.update_params)
         self.slider_dist.set(dist_val)
-        self.slider_dist.grid(row=7, column=0, padx=10, pady=(0, 10), sticky="ew")
+        self.slider_dist.grid(row=11, column=0, padx=10, pady=(0, 10), sticky="ew")
 
         # Smooth Factor - use saved value
         smooth_val = self.settings.get("smooth_factor", 0.15)
-        self.lbl_smooth = ctk.CTkLabel(self.frame_settings, text=f"平滑度/灵敏度 (Smooth): {smooth_val}", font=("Microsoft YaHei", 12))
-        self.lbl_smooth.grid(row=8, column=0, padx=10, pady=(10, 0), sticky="w")
-        
+        self.lbl_smooth = ctk.CTkLabel(self.frame_settings, text=f"平滑度/灵敏度 (Smooth): {smooth_val}", font=Fonts.BODY)
+        self.lbl_smooth.grid(row=12, column=0, padx=10, pady=(5, 0), sticky="w")
+
         self.slider_smooth = ctk.CTkSlider(self.frame_settings, from_=0.01, to=0.5, command=self.update_params)
         self.slider_smooth.set(smooth_val)
-        self.slider_smooth.grid(row=9, column=0, padx=10, pady=(0, 10), sticky="ew")
-        
+        self.slider_smooth.grid(row=13, column=0, padx=10, pady=(0, 10), sticky="ew")
+
         # Noise - use saved value
         noise_val = self.settings.get("random_noise", 3000)
-        self.lbl_noise = ctk.CTkLabel(self.frame_settings, text=f"随机抖动 (Random): {noise_val}", font=("Microsoft YaHei", 12))
-        self.lbl_noise.grid(row=10, column=0, padx=10, pady=(10, 0), sticky="w")
-        
+        self.lbl_noise = ctk.CTkLabel(self.frame_settings, text=f"随机抖动 (Random): {noise_val}", font=Fonts.BODY)
+        self.lbl_noise.grid(row=14, column=0, padx=10, pady=(5, 0), sticky="w")
+
         self.slider_noise = ctk.CTkSlider(self.frame_settings, from_=0, to=10000, command=self.update_params)
         self.slider_noise.set(noise_val)
-        self.slider_noise.grid(row=11, column=0, padx=10, pady=(0, 20), sticky="ew")
+        self.slider_noise.grid(row=15, column=0, padx=10, pady=(0, 20), sticky="ew")
+
+        # --- Switches Section ---
+        self.lbl_switches_section = ctk.CTkLabel(self.frame_settings, text="━━ 功能开关 ━━", font=Fonts.SECTION, text_color=Colors.SECTION_HEADER)
+        self.lbl_switches_section.grid(row=16, column=0, padx=10, pady=(10, 5), sticky="w")
 
         # Debug Switch - use saved value
-        self.switch_debug = ctk.CTkSwitch(self.frame_settings, text="保存调试图片 (Debug Images)", command=self.update_debug, font=("Microsoft YaHei", 12))
-        self.switch_debug.grid(row=12, column=0, padx=10, pady=(0, 10), sticky="w")
+        self.switch_debug = ctk.CTkSwitch(self.frame_settings, text="保存调试图片 (Debug Images)", command=self.update_debug, font=Fonts.BODY)
+        self.switch_debug.grid(row=17, column=0, padx=10, pady=(0, 10), sticky="w")
         if self.settings.get("debug_enabled", False):
             self.switch_debug.select()
-        
+
         # Overlay Switch - use saved value
-        self.switch_overlay = ctk.CTkSwitch(self.frame_settings, text="开启透视/绘制 (Show Overlay)", command=self.update_overlay, font=("Microsoft YaHei", 12))
-        self.switch_overlay.grid(row=13, column=0, padx=10, pady=(0, 10), sticky="w")
+        self.switch_overlay = ctk.CTkSwitch(self.frame_settings, text="开启透视/绘制 (Show Overlay)", command=self.update_overlay, font=Fonts.BODY)
+        self.switch_overlay.grid(row=18, column=0, padx=10, pady=(0, 10), sticky="w")
         if self.settings.get("overlay_enabled", False):
             self.switch_overlay.select()
-        
+
         # Auto-save failures Switch - use saved value
-        self.switch_auto_save = ctk.CTkSwitch(self.frame_settings, text="识别丢失时自动截图 (Auto-save Failures)", command=self.update_auto_save, font=("Microsoft YaHei", 12))
-        self.switch_auto_save.grid(row=16, column=0, padx=10, pady=(0, 10), sticky="w")
+        self.switch_auto_save = ctk.CTkSwitch(self.frame_settings, text="识别丢失时自动截图 (Auto-save Failures)", command=self.update_auto_save, font=Fonts.BODY)
+        self.switch_auto_save.grid(row=19, column=0, padx=10, pady=(0, 10), sticky="w")
         if self.settings.get("auto_save_failures", True):
             self.switch_auto_save.select()
-        
+
         # --- YOLO Training Data Collection ---
-        self.lbl_yolo_section = ctk.CTkLabel(self.frame_settings, text="━━ YOLO 训练数据采集 ━━", font=("Microsoft YaHei", 11, "bold"), text_color="#888")
-        self.lbl_yolo_section.grid(row=17, column=0, padx=10, pady=(15, 5), sticky="w")
-        
+        self.lbl_yolo_section = ctk.CTkLabel(self.frame_settings, text="━━ YOLO 训练数据采集 ━━", font=Fonts.SECTION, text_color=Colors.SECTION_HEADER)
+        self.lbl_yolo_section.grid(row=20, column=0, padx=10, pady=(15, 5), sticky="w")
+
         # Timed capture switch
         self.timed_capture_active = False
         self.timed_capture_count = 0
-        self.switch_timed_capture = ctk.CTkSwitch(self.frame_settings, text="定时截图 (Timed Capture)", command=self.toggle_timed_capture, font=("Microsoft YaHei", 12))
-        self.switch_timed_capture.grid(row=18, column=0, padx=10, pady=(0, 5), sticky="w")
-        
+        self.switch_timed_capture = ctk.CTkSwitch(self.frame_settings, text="定时截图 (Timed Capture)", command=self.toggle_timed_capture, font=Fonts.BODY)
+        self.switch_timed_capture.grid(row=21, column=0, padx=10, pady=(0, 5), sticky="w")
+
         # Capture interval slider
         interval_val = self.settings.get("timed_capture_interval", 2.0)
-        self.lbl_interval = ctk.CTkLabel(self.frame_settings, text=f"采集间隔 (Interval): {interval_val}s", font=("Microsoft YaHei", 12))
-        self.lbl_interval.grid(row=19, column=0, padx=10, pady=(5, 0), sticky="w")
-        
+        self.lbl_interval = ctk.CTkLabel(self.frame_settings, text=f"采集间隔 (Interval): {interval_val}s", font=Fonts.BODY)
+        self.lbl_interval.grid(row=22, column=0, padx=10, pady=(5, 0), sticky="w")
+
         self.slider_interval = ctk.CTkSlider(self.frame_settings, from_=0.5, to=10.0, command=self.update_interval)
         self.slider_interval.set(interval_val)
-        self.slider_interval.grid(row=20, column=0, padx=10, pady=(0, 5), sticky="ew")
-        
+        self.slider_interval.grid(row=23, column=0, padx=10, pady=(0, 5), sticky="ew")
+
         # Capture count label
-        self.lbl_capture_count = ctk.CTkLabel(self.frame_settings, text="已采集: 0 张", font=("Microsoft YaHei", 11), text_color="#888")
-        self.lbl_capture_count.grid(row=21, column=0, padx=10, pady=(0, 10), sticky="w")
-        
+        self.lbl_capture_count = ctk.CTkLabel(self.frame_settings, text="已采集: 0 张", font=Fonts.BODY_SMALL, text_color=Colors.TEXT_SECONDARY)
+        self.lbl_capture_count.grid(row=24, column=0, padx=10, pady=(0, 10), sticky="w")
+
         # Manual Capture Button
-        self.btn_capture = ctk.CTkButton(self.frame_settings, text="📷 手动截图 (Manual Capture)", command=self.manual_capture, height=35, font=("Microsoft YaHei", 12), fg_color="#555555", hover_color="#777777")
-        self.btn_capture.grid(row=22, column=0, padx=10, pady=(0, 20), sticky="ew")
+        self.btn_capture = ctk.CTkButton(self.frame_settings, text="手动截图 (Manual Capture)", command=self.manual_capture, height=35, font=Fonts.BODY, fg_color=Colors.BG_TERTIARY, hover_color=Colors.BORDER_LIGHT)
+        self.btn_capture.grid(row=25, column=0, padx=10, pady=(0, 20), sticky="ew")
+
+        # Capture Backend Selection
+        self.lbl_capture_backend = ctk.CTkLabel(self.frame_settings, text="截图后端 (Capture Backend):", font=Fonts.BODY)
+        self.lbl_capture_backend.grid(row=26, column=0, padx=10, pady=(0, 0), sticky="w")
+
+        self.combo_capture_backend = ctk.CTkComboBox(
+            self.frame_settings,
+            values=["dxcam", "mss"],
+            command=self._on_capture_backend_change,
+        )
+        self.combo_capture_backend.grid(row=27, column=0, padx=10, pady=(0, 15), sticky="ew")
+        saved_capture_backend = self.settings.get("capture_backend", "dxcam")
+        if saved_capture_backend not in ("dxcam", "mss"):
+            saved_capture_backend = "dxcam"
+        self.combo_capture_backend.set(saved_capture_backend)
+
+        # Collect YOLO widgets for conditional visibility
+        self._yolo_widgets = [
+            self.lbl_model, self.combo_model,
+            self.lbl_yolo_section, self.switch_timed_capture,
+            self.lbl_interval, self.slider_interval,
+            self.lbl_capture_count, self.btn_capture,
+        ]
+        # Apply initial visibility based on detection mode
+        self._update_yolo_widgets_visibility()
         
         # Setup YOLO dataset directory
         self._setup_yolo_dirs()
@@ -222,23 +270,23 @@ class App(ctk.CTk):
         self.frame_right.grid_rowconfigure(3, weight=1)  # Log row - takes less space
 
         # --- Visualization Canvas ---
-        self.lbl_viz_title = ctk.CTkLabel(self.frame_right, text="检测预览 (Detection Preview)", font=("Microsoft YaHei", 14, "bold"))
+        self.lbl_viz_title = ctk.CTkLabel(self.frame_right, text="检测预览 (Detection Preview)", font=Fonts.TITLE_2)
         self.lbl_viz_title.grid(row=0, column=0, padx=10, pady=(10, 0), sticky="w")
         
         # Canvas for drawing detection results
-        self.viz_canvas = ctk.CTkCanvas(self.frame_right, bg="#1a1a1a", highlightthickness=0)
+        self.viz_canvas = ctk.CTkCanvas(self.frame_right, bg=Colors.BG_CANVAS, highlightthickness=0)
         self.viz_canvas.grid(row=1, column=0, padx=10, pady=(5, 10), sticky="nsew")
         self._viz_photo = None  # Keep reference to prevent garbage collection
         
         # Detection info label (below canvas title, right aligned)
-        self.lbl_detection_info = ctk.CTkLabel(self.frame_right, text="P1: -- | P2: -- | FPS: --", font=("Consolas", 11), text_color="#888")
+        self.lbl_detection_info = ctk.CTkLabel(self.frame_right, text="P1: -- | P2: -- | FPS: --", font=Fonts.MONO, text_color=Colors.TEXT_SECONDARY)
         self.lbl_detection_info.grid(row=0, column=0, padx=10, pady=(10, 0), sticky="e")
 
         # --- Log TextBox ---
-        self.lbl_log_title = ctk.CTkLabel(self.frame_right, text="运行日志 (Log)", font=("Microsoft YaHei", 12, "bold"))
+        self.lbl_log_title = ctk.CTkLabel(self.frame_right, text="运行日志 (Log)", font=Fonts.SECTION)
         self.lbl_log_title.grid(row=2, column=0, padx=10, pady=(10, 0), sticky="w")
         
-        self.log_textbox = ctk.CTkTextbox(self.frame_right, height=120, font=("Consolas", 10), state="disabled")
+        self.log_textbox = ctk.CTkTextbox(self.frame_right, height=120, font=Fonts.MONO_SMALL, state="disabled")
         self.log_textbox.grid(row=3, column=0, padx=10, pady=(5, 10), sticky="nsew")
         
         # Log buffer
@@ -264,7 +312,8 @@ class App(ctk.CTk):
                 # Update detection info label
                 p1_str = f"({p1_pos[0]},{p1_pos[1]})" if p1_pos else "--"
                 p2_str = f"({p2_pos[0]},{p2_pos[1]})" if p2_pos else "--"
-                self.lbl_detection_info.configure(text=f"P1: {p1_str} | P2: {p2_str} | FPS: {self._current_fps:.0f}")
+                active_backend = self.bot.get_state().active_capture_backend.upper()
+                self.lbl_detection_info.configure(text=f"P1: {p1_str} | P2: {p2_str} | FPS: {self._current_fps:.0f} | CAP: {active_backend}")
                 
                 # Draw visualization if frame is available
                 if frame is not None:
@@ -274,7 +323,7 @@ class App(ctk.CTk):
                 if log_msg:
                     self._append_log(log_msg)
             except Exception as e:
-                pass  # Silently ignore UI update errors
+                logger.warning(f"UI update error: {e}")
         
         # Schedule UI update on main thread
         self.after(0, update_ui)
@@ -328,24 +377,23 @@ class App(ctk.CTk):
             offset_y = (canvas_h - new_h) // 2
             self.viz_canvas.create_image(offset_x, offset_y, anchor="nw", image=self._viz_photo)
         except Exception as e:
-            pass  # Silently ignore drawing errors
+            logger.warning(f"Drawing error: {e}")
     
     def _append_log(self, message):
-        """Append a message to the log textbox."""
+        """Append a message to the log textbox (append-only for performance)."""
         timestamp = time.strftime("%H:%M:%S")
-        line = f"[{timestamp}] {message}"
-        self._log_lines.append(line)
-        
-        # Trim old lines
-        if len(self._log_lines) > self._max_log_lines:
-            self._log_lines = self._log_lines[-self._max_log_lines:]
-        
-        # Update textbox
+        line = f"[{timestamp}] {message}\n"
+
         self.log_textbox.configure(state="normal")
-        self.log_textbox.delete("1.0", "end")
-        self.log_textbox.insert("1.0", "\n".join(self._log_lines))
+        self.log_textbox.insert("end", line)
+
+        # Trim from top if over limit
+        line_count = int(self.log_textbox.index("end-1c").split(".")[0])
+        if line_count > self._max_log_lines:
+            self.log_textbox.delete("1.0", f"{line_count - self._max_log_lines}.0")
+
         self.log_textbox.configure(state="disabled")
-        self.log_textbox.see("end")  # Scroll to bottom
+        self.log_textbox.see("end")
     
     def _on_log_message(self, message):
         """Callback from FollowerBot for log messages. Thread-safe."""
@@ -355,44 +403,54 @@ class App(ctk.CTk):
         """Callback for gamepad status changes - update UI."""
         def update_ui():
             status_icons = {
-                "connected": ("🎮 虚拟手柄: 已连接", "green"),
-                "disconnected": ("🎮 虚拟手柄: 已断开", "red"),
-                "reconnecting": ("🎮 虚拟手柄: 重连中...", "orange"),
-                "error": ("🎮 虚拟手柄: 错误", "red")
+                "connected": ("● 手柄已连接", Colors.SUCCESS),
+                "disconnected": ("● 手柄已断开", Colors.ERROR),
+                "reconnecting": ("● 手柄重连中...", Colors.WARNING),
+                "error": ("● 手柄错误", Colors.ERROR),
             }
-            text, color = status_icons.get(status, (f"🎮 {status}", "gray"))
+            text, color = status_icons.get(status, (f"● {status}", Colors.TEXT_DISABLED))
             self.label_gamepad_status.configure(text=text, text_color=color)
             self._append_log(f"Gamepad: {status} - {message}")
         
         # Schedule UI update on main thread
         self.after(0, update_ui)
+
+    def _on_capture_backend_change(self, choice):
+        """Handle capture backend change."""
+        backend = str(choice).strip().lower()
+        if backend not in ("dxcam", "mss"):
+            backend = "dxcam"
+
+        self.bot.set_capture_backend(backend)
+        self.settings.set("capture_backend", backend)
+        self._append_log(f"截图后端已切换为 {backend}")
+        if hasattr(self, "combo_capture_backend") and self.combo_capture_backend.get() != backend:
+            self.combo_capture_backend.set(backend)
     
     def _apply_settings_to_bot(self):
-        """Apply loaded settings to the bot instance."""
-        self.bot.update_config(
-            distance=self.settings.get("follow_distance", 150),
-            smooth=self.settings.get("smooth_factor", 0.15),
-            noise=self.settings.get("random_noise", 3000),
-            threshold=self.settings.get("threshold", 150)
+        """Apply loaded settings to the bot instance via BotController interface."""
+        from bot_state import BotConfig
+        config = BotConfig(
+            follow_distance=self.settings.get("follow_distance", 150),
+            smooth_factor=self.settings.get("smooth_factor", 0.15),
+            random_noise=self.settings.get("random_noise", 3000),
+            threshold=self.settings.get("threshold", 150),
+            override_threshold=self.settings.get("override_threshold", 3000),
+            override_cooldown=self.settings.get("override_cooldown", 1.5),
+            override_blend=self.settings.get("override_blend", 0.5),
         )
-        self.bot.update_override_config(
-            threshold=self.settings.get("override_threshold", 3000),
-            cooldown=self.settings.get("override_cooldown", 1.5),
-            blend=self.settings.get("override_blend", 0.5)
-        )
-        
-        debug_enabled = self.settings.get("debug_enabled", False)
-        self.bot.update_debug(debug_enabled)
-            
-        auto_save = self.settings.get("auto_save_failures", True)
-        self.bot.auto_save_failures = auto_save
-        
-        overlay = self.settings.get("overlay_enabled", False)
-        self.bot.update_overlay_setting(overlay)
-        
-        # Apply detection mode
-        mode = self.settings.get("detection_mode", "color")
-        self.bot.set_detection_mode(mode)
+        self.bot.update_config(config=config)
+        self.bot.set_debug_enabled(self.settings.get("debug_enabled", False))
+        self.bot.set_auto_save_failures(self.settings.get("auto_save_failures", True))
+        self.bot.set_overlay_enabled(self.settings.get("overlay_enabled", False))
+        self.bot.set_capture_backend(self.settings.get("capture_backend", "dxcam"))
+        detection_mode = self.settings.get("detection_mode", "color")
+        model_path = None
+        if detection_mode == "yolo":
+            saved_model = self.settings.get("yolo_model_path", "Default")
+            if saved_model and saved_model != "Default":
+                model_path = saved_model
+        self.bot.set_detection_mode(detection_mode, model_path)
         
     def _on_controller_change(self, choice):
         """Handle controller selection change."""
@@ -400,12 +458,11 @@ class App(ctk.CTk):
             # Format: "0: Name" -> extract index 0
             idx = int(choice.split(":")[0])
             self.settings.set("controller_index", idx)
-            print(f"Selected Controller Index: {idx}")
-            
-            # Restart bot's reader if running
-            if self.bot.running and self.bot.physical_reader:
-                # We need to restart the bot to apply new controller
-                print("Controller changed while running. Please restart bot to apply.")
+            self._append_log(f"Selected Controller Index: {idx}")
+
+            # Warn if bot is running
+            if self.bot.get_state().running:
+                self._append_log("Controller changed while running. Restart bot to apply.")
         except Exception as e:
             self._append_log(f"Error selecting controller: {e}")
     
@@ -426,49 +483,57 @@ class App(ctk.CTk):
         
         self._append_log(f"🔄 手柄列表已刷新，找到 {len(self.ctrl_list)} 个设备")
 
+    def _update_yolo_widgets_visibility(self):
+        """Show/hide YOLO-specific widgets based on detection mode."""
+        mode = self.settings.get("detection_mode", "color")
+        for widget in self._yolo_widgets:
+            if mode == "yolo":
+                widget.grid()
+            else:
+                widget.grid_remove()
+
     def _on_detection_mode_change(self, choice):
         """Handle detection mode change."""
         mode = "color"
         if "YOLO" in choice:
             mode = "yolo"
-        
-        print(f"Creating request to switch to {mode} mode...")
-        
+
+        self._append_log(f"Switching to {mode} mode...")
+
         # Determine model path
         model_path = None
         if mode == "yolo":
             selection = self.combo_model.get()
             if selection and selection != "Default":
                 model_path = selection
-        
-        # Since logic is now async in auto_follow.py, this returns True immediately for YOLO
-        # The actual switch happens when model loads
+
         success = self.bot.set_detection_mode(mode, model_path)
-        
+
         if success:
             self.settings.set("detection_mode", mode)
-            if mode == "yolo" and not self.bot.yolo_detector:
-                 print("[GUI] YOLO model loading in background. Mode will update shortly.")
+            state = self.bot.get_state()
+            if mode == "yolo" and not state.yolo_ready:
+                self._append_log("YOLO model loading in background...")
         else:
-            # Revert UI if failed immediately (e.g. YOLO not installed)
-            print("Control reverting UI to Color mode.")
+            self._append_log("YOLO unavailable, reverting to Color mode.")
             self.combo_detection.set("颜色检测 (Color)")
+
+        self._update_yolo_widgets_visibility()
 
     def update_debug(self):
         enabled = bool(self.switch_debug.get())
-        self.bot.update_debug(enabled)
+        self.bot.set_debug_enabled(enabled)
         self.settings.set("debug_enabled", enabled)
 
     def update_overlay(self):
         enabled = bool(self.switch_overlay.get())
-        self.bot.update_overlay_setting(enabled)
+        self.bot.set_overlay_enabled(enabled)
         self.settings.set("overlay_enabled", enabled)
 
     def update_auto_save(self):
         enabled = bool(self.switch_auto_save.get())
-        self.bot.auto_save_failures = enabled
+        self.bot.set_auto_save_failures(enabled)
         self.settings.set("auto_save_failures", enabled)
-        print(f"Auto-save failures: {'ON' if enabled else 'OFF'}")
     
     def _setup_yolo_dirs(self):
         """Create YOLO dataset directory structure."""
@@ -495,11 +560,9 @@ class App(ctk.CTk):
                     models.append(weights_path)
         
         self.combo_model.configure(values=models)
-        print(f"[GUI] Found YOLO models: {models}")
-        
+
     def _on_model_change(self, choice):
         """Handle model file selection change."""
-        print(f"[GUI] Model selected: {choice}")
         self.settings.set("yolo_model_path", choice)
         
         # If currently in YOLO mode, trigger reload
@@ -517,10 +580,10 @@ class App(ctk.CTk):
         """Toggle timed capture on/off."""
         self.timed_capture_active = bool(self.switch_timed_capture.get())
         if self.timed_capture_active:
-            print("[YOLO] Timed capture STARTED")
+            self._append_log("Timed capture STARTED")
             self._schedule_timed_capture()
         else:
-            print("[YOLO] Timed capture STOPPED")
+            self._append_log("Timed capture STOPPED")
     
     def _schedule_timed_capture(self):
         """Schedule the next timed capture."""
@@ -536,10 +599,10 @@ class App(ctk.CTk):
     
     def _save_yolo_frame(self, prefix="auto"):
         """Save a frame to YOLO dataset directory."""
-        if not self.bot.running or not self.bot.capture_thread:
+        if not self.bot.get_state().running:
             return
-        
-        frame = self.bot.capture_thread.get_last_frame()
+
+        frame = self.bot.get_last_frame()
         if frame is None:
             return
         
@@ -553,51 +616,51 @@ class App(ctk.CTk):
         
         # Update UI
         self.lbl_capture_count.configure(text=f"已采集: {self.timed_capture_count} 张")
-        print(f"[YOLO] Saved: {subset}/{filename} (Total: {self.timed_capture_count})")
+        self._append_log(f"[YOLO] Saved: {filepath} (Total: {self.timed_capture_count})")
 
     def manual_capture(self):
         """Manually capture and save current screen to YOLO dataset."""
-        if not self.bot.running or not self.bot.capture_thread:
-            print("[CAPTURE] Bot not running, cannot capture!")
+        if not self.bot.get_state().running:
+            self._append_log("Bot not running, cannot capture!")
             return
-        
-        frame = self.bot.capture_thread.get_last_frame()
+
+        frame = self.bot.get_last_frame()
         if frame is None:
-            print("[CAPTURE] No frame available yet!")
+            self._append_log("No frame available yet!")
             return
-        
+
         # Save to YOLO dataset source folder
         timestamp = time.strftime("%Y%m%d_%H%M%S")
         filename = f"manual_{timestamp}_{self.timed_capture_count:04d}.png"
         filepath = os.path.join(self.yolo_base, "images", "source", filename)
-        
+
         cv2.imwrite(filepath, frame)
         self.timed_capture_count += 1
-        
+
         # Update UI
         self.lbl_capture_count.configure(text=f"已采集: {self.timed_capture_count} 张")
-        print(f"[CAPTURE] Saved: {filepath}")
+        self._append_log(f"Saved: {filepath}")
 
     def toggle_bot(self):
-        if not self.bot.running:
+        if not self.bot.get_state().running:
             # Get Controller Index
             selection = self.combo_ctrl.get()
             idx = None
             if ":" in selection:
                 try:
                     idx = int(selection.split(":")[0])
-                except:
+                except ValueError:
                     pass
-            
+
             # Start
             self.bot.start(controller_index=idx)
-            self.btn_toggle.configure(text="停止 / Stop", fg_color="red", hover_color="darkred")
-            self.label_status.configure(text="状态: 运行中 (Running)", text_color="green")
+            self.btn_toggle.configure(text="⏸ 停止", fg_color=Colors.ERROR, hover_color=Colors.ERROR_HOVER)
+            self.label_status.configure(text="● 运行中", text_color=Colors.SUCCESS)
         else:
             # Stop
             self.bot.stop()
-            self.btn_toggle.configure(text="启动 / Start", fg_color="green", hover_color="darkgreen")
-            self.label_status.configure(text="状态: 已停止", text_color="red")
+            self.btn_toggle.configure(text="▶ 启动", fg_color=Colors.SUCCESS, hover_color=Colors.SUCCESS_HOVER)
+            self.label_status.configure(text="● 已停止", text_color=Colors.ERROR)
 
     def update_params(self, value):
         # Get values from sliders
@@ -612,8 +675,18 @@ class App(ctk.CTk):
         self.lbl_smooth.configure(text=f"平滑度/灵敏度 (Smooth): {smooth}")
         self.lbl_noise.configure(text=f"随机抖动 (Random): {noise}")
         
-        # Update Bot
-        self.bot.update_config(distance=dist, smooth=smooth, noise=noise, threshold=thresh)
+        # Update Bot via BotConfig (consistent with _apply_settings_to_bot)
+        from bot_state import BotConfig
+        config = BotConfig(
+            follow_distance=dist,
+            smooth_factor=smooth,
+            random_noise=noise,
+            threshold=thresh,
+            override_threshold=self.settings.get("override_threshold", 3000),
+            override_cooldown=self.settings.get("override_cooldown", 1.5),
+            override_blend=self.settings.get("override_blend", 0.5),
+        )
+        self.bot.update_config(config=config)
         
         # Save settings (batch update, single save)
         self.settings.set_many({

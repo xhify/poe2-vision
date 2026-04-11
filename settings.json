@@ -1,16 +1,17 @@
 {
-  "threshold": 150,
+  "threshold": 127,
   "follow_distance": 150,
   "smooth_factor": 0.15,
   "random_noise": 3000,
   "override_threshold": 3000,
   "override_cooldown": 1.5,
   "override_blend": 0.5,
-  "controller_index": 1,
+  "controller_index": 0,
+  "capture_backend": "dxcam",
   "overlay_enabled": false,
   "debug_enabled": false,
   "auto_save_failures": false,
-  "yolo_model_path": "runs\\poe2_yolo11s_p2\\weights\\best.pt",
+  "yolo_model_path": "runs\\poe2_p1p2_gpu7\\weights\\best.pt",
   "detection_mode": "yolo",
   "timed_capture_interval": 10.0
 }
