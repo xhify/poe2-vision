@@ -1,6 +1,7 @@
 import importlib
 import sys
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -297,6 +298,39 @@ class YoloLifecycleTests(unittest.TestCase):
         self.assertTrue(ensured)
         self.assertIs(capture._sct, fake_sct)
         self.assertEqual(capture._active_backend, "mss")
+
+    def test_capture_thread_initializes_mss_on_capture_thread(self):
+        main_thread_id = threading.get_ident()
+        constructor_threads = []
+
+        class _FakeMSSContext:
+            def grab(self, monitor):
+                return types.SimpleNamespace(shape=(10, 10, 4))
+
+            def close(self):
+                return None
+
+        def fake_mss_ctor():
+            constructor_threads.append(threading.get_ident())
+            if threading.get_ident() == main_thread_id:
+                raise AssertionError("mss initialized on caller thread")
+            return _FakeMSSContext()
+
+        with mock.patch.object(auto_follow, "DXCAM_AVAILABLE", False, create=True):
+            with mock.patch.object(auto_follow, "dxcam", None, create=True):
+                with mock.patch.object(auto_follow.mss, "mss", side_effect=fake_mss_ctor):
+                    capture = auto_follow.CaptureThread(
+                        {"top": 0, "left": 0, "width": 1920, "height": 1080},
+                        backend="dxcam",
+                    )
+
+                    started = capture.start()
+                    time.sleep(0.05)
+                    capture.stop()
+
+        self.assertTrue(started)
+        self.assertEqual(len(constructor_threads), 1)
+        self.assertNotEqual(constructor_threads[0], main_thread_id)
 
     def test_real_follower_bot_applies_capture_backend_to_running_thread(self):
         class _FakeCaptureThread:

@@ -75,6 +75,8 @@ class CaptureThread:
         self._camera = None
         self._sct = None
         self._active_backend = "mss"
+        self._startup_event = None
+        self._startup_ok = False
 
     def _log(self, message):
         if self.log_callback:
@@ -184,12 +186,22 @@ class CaptureThread:
     def start(self):
         if self.running:
             return True
-        if not self._ensure_backend():
-            self._log("Capture backend initialization failed")
-            return False
         self.running = True
+        self._startup_ok = False
+        self._startup_event = threading.Event()
         self.thread = threading.Thread(target=self._capture_loop, daemon=True)
         self.thread.start()
+        if not self._startup_event.wait(timeout=1.0):
+            self.running = False
+            self._log("Capture backend initialization timed out")
+            return False
+        if not self._startup_ok:
+            self.running = False
+            if self.thread:
+                self.thread.join(timeout=0.5)
+                self.thread = None
+            self._log("Capture backend initialization failed")
+            return False
         return True
         
     def stop(self):
@@ -222,6 +234,16 @@ class CaptureThread:
         return None
             
     def _capture_loop(self):
+        try:
+            if not self._ensure_backend():
+                self._startup_ok = False
+                self.running = False
+                return
+            self._startup_ok = True
+        finally:
+            if self._startup_event and not self._startup_event.is_set():
+                self._startup_event.set()
+
         while self.running:
             img = self._grab_frame()
             if img is None:
