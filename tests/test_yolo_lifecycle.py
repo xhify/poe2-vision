@@ -299,6 +299,33 @@ class YoloLifecycleTests(unittest.TestCase):
         self.assertIs(capture._sct, fake_sct)
         self.assertEqual(capture._active_backend, "mss")
 
+    def test_dxcam_grab_uses_monitor_region(self):
+        grab_regions = []
+
+        class _FakeDxcamCamera:
+            def grab(self, region=None):
+                grab_regions.append(region)
+                return types.SimpleNamespace(shape=(10, 10, 3))
+
+            def stop(self):
+                return None
+
+        class _FakeDxcamModule:
+            def create(self, **_kwargs):
+                return _FakeDxcamCamera()
+
+        monitor = {"top": 20, "left": 10, "width": 300, "height": 200}
+
+        with mock.patch.object(auto_follow, "DXCAM_AVAILABLE", True, create=True):
+            with mock.patch.object(auto_follow, "dxcam", _FakeDxcamModule(), create=True):
+                with mock.patch.object(auto_follow.cv2, "COLOR_RGB2BGR", 99, create=True):
+                    capture = auto_follow.CaptureThread(monitor, backend="dxcam")
+
+                    frame = capture._grab_frame()
+
+        self.assertIsNotNone(frame)
+        self.assertEqual(grab_regions, [(10, 20, 310, 220)])
+
     def test_capture_thread_initializes_mss_on_capture_thread(self):
         main_thread_id = threading.get_ident()
         constructor_threads = []
@@ -460,6 +487,24 @@ class YoloLifecycleTests(unittest.TestCase):
             )
         finally:
             bot.stop()
+
+    def test_format_status_log_includes_capture_and_detect_timings(self):
+        bot = auto_follow.FollowerBot.__new__(auto_follow.FollowerBot)
+
+        log_line = auto_follow.FollowerBot._format_status_log(
+            bot,
+            active_backend="dxcam",
+            capture_ms=4.2,
+            detect_ms=12.6,
+            p1_conf=0.47,
+            p2_conf=0.00,
+        )
+
+        self.assertIn("截图:DXCAM", log_line)
+        self.assertIn("Capture:4.2ms", log_line)
+        self.assertIn("Detect:12.6ms", log_line)
+        self.assertIn("P1:0.47", log_line)
+        self.assertIn("P2:0.00", log_line)
 
     def test_apply_settings_restores_saved_yolo_model_path(self):
         app = gui.App.__new__(gui.App)

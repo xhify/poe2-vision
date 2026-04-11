@@ -71,6 +71,7 @@ class CaptureThread:
         self.thread = None
         self.frame_queue = queue.Queue(maxsize=2)  # Keep only latest 2 frames
         self._last_frame = None  # Store last frame for manual capture
+        self.last_capture_ms = 0.0
         self.backend = normalize_capture_backend(backend)
         self.log_callback = log_callback
         self._camera = None
@@ -148,6 +149,16 @@ class CaptureThread:
         self._active_backend = "mss"
         return True
 
+    def _dxcam_region(self):
+        """Return dxcam region tuple (left, top, right, bottom)."""
+        if not self.monitor:
+            return None
+        left = int(self.monitor["left"])
+        top = int(self.monitor["top"])
+        right = left + int(self.monitor["width"])
+        bottom = top + int(self.monitor["height"])
+        return (left, top, right, bottom)
+
     def _grab_frame(self):
         """Grab a single frame from the active backend."""
         if not self._ensure_backend():
@@ -155,7 +166,7 @@ class CaptureThread:
 
         try:
             if self._active_backend == "dxcam" and self._camera is not None:
-                frame = self._camera.grab()
+                frame = self._camera.grab(region=self._dxcam_region())
                 if frame is None:
                     return None
                 img = np.array(frame)
@@ -232,6 +243,10 @@ class CaptureThread:
         if self._last_frame is not None:
             return self._last_frame.copy()
         return None
+
+    def get_last_capture_ms(self):
+        """Return the latest measured capture time in milliseconds."""
+        return self.last_capture_ms
             
     def _capture_loop(self):
         try:
@@ -245,7 +260,9 @@ class CaptureThread:
                 self._startup_event.set()
 
         while self.running:
+            capture_start = time.time()
             img = self._grab_frame()
+            self.last_capture_ms = (time.time() - capture_start) * 1000.0
             if img is None:
                 time.sleep(0.1)
                 continue
@@ -397,6 +414,15 @@ class FollowerBot:
     def on_gamepad_status(self, callback):
         """Register a callback for gamepad status changes."""
         self.add_gamepad_callback(callback)
+
+    def _format_status_log(self, active_backend, capture_ms, detect_ms, p1_conf, p2_conf):
+        """Format a concise status line for GUI logging."""
+        return (
+            f"截图:{active_backend.upper()} | "
+            f"Capture:{capture_ms:.1f}ms | "
+            f"Detect:{detect_ms:.1f}ms | "
+            f"P1:{p1_conf:.2f} P2:{p2_conf:.2f}"
+        )
 
     def set_debug_enabled(self, enabled):
         """Set debug mode on/off."""
@@ -880,11 +906,15 @@ class FollowerBot:
             t0 = time.time()
             
             img = None
+            capture_ms = 0.0
             if self.capture_thread:
                 img = self.capture_thread.get_frame()
                 self.active_capture_backend = self.capture_thread._active_backend
+                capture_ms = self.capture_thread.get_last_capture_ms()
             
             t_capture = time.time() - t0
+            if capture_ms <= 0:
+                capture_ms = t_capture * 1000.0
             
             if img is None:
                 time.sleep(0.01)
@@ -1022,9 +1052,12 @@ class FollowerBot:
                     frame_to_send = img if fps_counter % 3 == 0 else None
                     log_msg = None
                     if fps_counter % 30 == 0:
-                        log_msg = (
-                            f"截图:{self.active_capture_backend.upper()} | "
-                            f"Detect:{t_detect*1000:.1f}ms | P1:{p1_conf:.2f} P2:{p2_conf:.2f}"
+                        log_msg = self._format_status_log(
+                            active_backend=self.active_capture_backend,
+                            capture_ms=capture_ms,
+                            detect_ms=t_detect * 1000.0,
+                            p1_conf=p1_conf,
+                            p2_conf=p2_conf,
                         )
                     self.gui_callback(frame_to_send, p1_pos, p1_conf, p2_pos, p2_conf, (auto_x, auto_y), log_msg)
                 except Exception as e:
