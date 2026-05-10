@@ -5,7 +5,7 @@ Captures screenshots from the game window and saves them in YOLO-compatible
 directory structure for later annotation and training.
 
 Usage:
-    python yolo_data_collector.py
+    python training/yolo_data_collector.py
 
 Controls:
     SPACE - Manual capture

@@ -52,7 +52,7 @@ pip install ultralytics
 
 ### 1. 采集模板（颜色检测模式）
 ```bash
-python pick_coords.py
+python tools/pick_coords.py
 ```
 - 在游戏中截取 P1 (黄色) 和 P2 (蓝色) 的标识
 - 保存为 `template_p1.png` 和 `template_p2.png`
@@ -60,12 +60,12 @@ python pick_coords.py
 ### 2. 训练 YOLO 模型（可选）
 ```bash
 # 采集训练数据
-python yolo_data_collector.py
+python training/yolo_data_collector.py
 
 # 标注数据 (使用 Label Studio 或其他工具)
 
 # 训练模型
-python train_yolo.py
+python training/train_yolo.py
 ```
 
 ### 3. 启动工具
@@ -96,11 +96,14 @@ poe2-vision/
 ├── auto_follow.py       # 自动跟随核心逻辑
 ├── color_detector.py    # 颜色+模板混合检测
 ├── yolo_detector.py     # YOLO 深度学习检测
+├── onnx_detector.py     # ONNX Runtime 推理
 ├── gamepad_reader.py    # 物理手柄读取
 ├── overlay.py           # 可视化覆盖层
 ├── settings_manager.py  # 设置持久化
-├── train_yolo.py        # YOLO 训练脚本
-├── yolo_data_collector.py # 训练数据采集
+├── tools/               # 采样、调试、报告生成工具
+├── tests/               # 测试脚本
+├── training/            # YOLO 训练、导出、数据采集
+├── training/configs/    # YOLO P2 模型配置
 ├── template_p1.png      # P1 模板
 ├── template_p2.png      # P2 模板
 ├── runs/                # YOLO 训练结果
@@ -121,7 +124,7 @@ poe2-vision/
 ### 摇杆无响应
 1. 确认在 GUI 中选择了正确的物理手柄
 2. 检查游戏中是否已将虚拟手柄设为 P2 控制器
-3. 运行 `python test_vgamepad.py` 测试虚拟手柄
+3. 运行 `python tests/test_vgamepad.py` 测试虚拟手柄
 
 ### 虚拟手柄断开
 - 程序会自动尝试重连

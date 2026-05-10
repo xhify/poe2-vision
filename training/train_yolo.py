@@ -1,6 +1,10 @@
 """Check CUDA availability and start GPU training."""
 import torch
 from multiprocessing import freeze_support
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIG_DIR = Path(__file__).resolve().parent / "configs"
 
 def main():
     print("="*50)
@@ -48,7 +52,7 @@ def main():
         p2_size = input("选择 P2 模型尺寸 [Default: s]: ").strip().lower()
         if p2_size not in ['n', 's', 'm', 'l', 'x']:
             p2_size = 's'
-        model_name = f"yolo11{p2_size}-p2.yaml"  # Size-specific P2 config
+        model_name = str(CONFIG_DIR / f"yolo11{p2_size}-p2.yaml")  # Size-specific P2 config
         project_name = f"poe2_yolo11{p2_size}_p2"
         pretrain_weights = None  # yaml already has correct channels
         print(f"\n将使用 {model_name} 配置 (已内置 {p2_size} 尺寸的通道数)...")
@@ -72,12 +76,10 @@ def main():
         batch_size = default_batch
     
     # Resume or fine-tune from existing checkpoint
-    last_checkpoint = f"runs/{project_name}/weights/last.pt"
-    best_checkpoint = f"runs/{project_name}/weights/best.pt"
-    import os
-    
+    last_checkpoint = REPO_ROOT / "runs" / project_name / "weights" / "last.pt"
+    best_checkpoint = REPO_ROOT / "runs" / project_name / "weights" / "best.pt"
     use_checkpoint = None
-    if os.path.exists(last_checkpoint):
+    if last_checkpoint.exists():
         print(f"\n发现已有训练: {project_name}")
         print("  r = 继续未完成的训练 (Resume)")
         print("  f = 基于 best.pt 微调 (Fine-tune, 新增 epochs)")
@@ -104,7 +106,7 @@ def main():
     epochs = int(epochs_input) if epochs_input.isdigit() else 100
     
     # Determine which model to use
-    if use_checkpoint and os.path.exists(use_checkpoint):
+    if use_checkpoint and Path(use_checkpoint).exists():
         model_to_use = use_checkpoint
         print(f"\n微调模式: {model_to_use} | batch={batch_size} | epochs={epochs}")
     else:
@@ -120,12 +122,12 @@ def main():
     
     # Build training arguments
     train_args = {
-        'data': 'yolo_dataset/POE2.v5i.yolov11/data.yaml',
+        'data': str(REPO_ROOT / 'yolo_dataset' / 'POE2.v5i.yolov11' / 'data.yaml'),
         'epochs': epochs,
         'imgsz': 640,
         'batch': batch_size,
         'device': 0 if torch.cuda.is_available() else 'cpu',
-        'project': 'runs',
+        'project': str(REPO_ROOT / 'runs'),
         'name': project_name,
         'exist_ok': True
     }

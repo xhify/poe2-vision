@@ -1,11 +1,42 @@
-# Python-generated files
+# Python
 __pycache__/
 *.py[oc]
 build/
 dist/
 wheels/
 *.egg-info
-*.png
 
-# Virtual environments
-.venv
+# 虚拟环境
+.venv/
+.uv-cache/
+.vendor-wheels/
+
+# 调试产物（运行时生成）
+debug_*.png
+frame_poe2*.png
+th[0-9].png
+*_value.png
+debug_log.txt
+stability_test_*.log
+hsv_annotations.json
+debug_failures/
+tmp*/
+
+# YOLO 训练输出（可重现）
+runs/
+wandb/
+
+# 预训练模型权重（从 ultralytics 下载）
+models/*.pt
+
+# IDE/Agent 配置
+.agent/
+.agents/
+.trae/
+.claude/
+.worktrees/
+skills/
+skills-lock.json
+
+# 运行时配置（用户相关）
+settings.json
