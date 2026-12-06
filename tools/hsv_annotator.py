@@ -1,206 +1,408 @@
 """
-HSV Range Calculator from User Annotations
-1. Display image
-2. User clicks to mark P1 (yellow) and P2 (blue) positions
-3. Script samples HSV values at marked positions
-4. Calculates optimal HSV range that covers all marked points
+HSV Range Calibrator — annotate P1/P2 marker positions on live-capture
+screenshots to derive data-driven HSV thresholds for color_detector.py.
+
+Usage:
+    python tools/hsv_annotator.py                          # annotate debug_failures/
+    python tools/hsv_annotator.py --dir my_screenshots/     # custom folder
+
+Controls:
+    Left Click   = mark P1 (golden/yellow arrow marker)
+    Right Click  = mark P2 (cyan/blue arrow marker)
+    Space        = next image
+    S            = skip this image (no usable markers)
+    Z            = undo last mark on this image
+    Q / Esc      = finish and print calibrated thresholds
+
+Annotations are saved incrementally to hsv_annotations.json after
+every click — you can quit at any time and resume later.
 """
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections import defaultdict
+from pathlib import Path
+
 import cv2
 import numpy as np
-import glob
-import os
-import json
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ANNOTATIONS_FILE = REPO_ROOT / "hsv_annotations.json"
+DEFAULT_REPORT_PATH = REPO_ROOT / "docs" / "reports" / "hsv_calibration.json"
+DISPLAY_MAX_W = 1400
+DISPLAY_MAX_H = 900
+SAMPLE_WINDOW = 3  # half-size of the sampling patch around click
+
+
+# ── helpers ──────────────────────────────────────────────────────────
+def _sample_patch(hsv, cx, cy, radius=SAMPLE_WINDOW):
+    """Return {h_mean, h_min, h_max, s_mean, ..., v_max} for a patch."""
+    h_img, w_img = hsv.shape[:2]
+    x1 = max(0, cx - radius)
+    y1 = max(0, cy - radius)
+    x2 = min(w_img, cx + radius + 1)
+    y2 = min(h_img, cy + radius + 1)
+    patch = hsv[y1:y2, x1:x2]
+    return {
+        "h_mean": float(np.mean(patch[:, :, 0])),
+        "h_min": float(np.min(patch[:, :, 0])),
+        "h_max": float(np.max(patch[:, :, 0])),
+        "s_mean": float(np.mean(patch[:, :, 1])),
+        "s_min": float(np.min(patch[:, :, 1])),
+        "s_max": float(np.max(patch[:, :, 1])),
+        "v_mean": float(np.mean(patch[:, :, 2])),
+        "v_min": float(np.min(patch[:, :, 2])),
+        "v_max": float(np.max(patch[:, :, 2])),
+    }
+
+
+# ── annotator ────────────────────────────────────────────────────────
 class HSVAnnotator:
-    def __init__(self):
-        self.p1_points = []  # (image_path, x, y, hsv_values)
-        self.p2_points = []
-        self.current_mode = "p1"  # "p1" or "p2"
-        self.current_image = None
-        self.current_path = None
-        self.window_name = "HSV Annotator - Left:P1 Right:P2 Space:Next Q:Finish"
-        
-    def mouse_callback(self, event, x, y, flags, param):
-        """Handle mouse clicks"""
-        if self.current_image is None:
+    def __init__(self, image_dir: Path, annotations_path: Path):
+        self.image_dir = image_dir
+        self.annotations_path = annotations_path
+        self.window = "HSV Calibrator  |  L:P1  R:P2  Spc:next  S:skip  Z:undo  Q:finish"
+
+        # Per-image annotations:  { "relative/path.png": {"p1": [...], "p2": [...]} }
+        self.annotations: dict[str, dict[str, list[dict]]] = defaultdict(
+            lambda: {"p1": [], "p2": []}
+        )
+
+        # Display state
+        self.orig_image: np.ndarray | None = None
+        self.display_image: np.ndarray | None = None
+        self.current_path: str = ""
+        self.scale: float = 1.0
+        self.offset_x: int = 0
+        self.offset_y: int = 0
+
+        # Stats
+        self.total_images = 0
+        self.current_index = 0
+        self._load_existing()
+
+    # ── load / save ────────────────────────────────────────────────
+    def _load_existing(self):
+        if self.annotations_path.exists():
+            try:
+                saved = json.loads(self.annotations_path.read_text("utf-8"))
+                # saved is { "path": {"p1": [...], "p2": [...]} }
+                for path, marks in saved.items():
+                    self.annotations[path]["p1"] = marks.get("p1", [])
+                    self.annotations[path]["p2"] = marks.get("p2", [])
+                total_marks = sum(
+                    len(v["p1"]) + len(v["p2"]) for v in self.annotations.values()
+                )
+                print(f"Loaded {len(self.annotations)} annotated images "
+                      f"({total_marks} marks) from {self.annotations_path}")
+            except Exception as e:
+                print(f"Warning: could not load annotations: {e}")
+
+    def _save(self):
+        """Write annotations to disk (incremental — called after every click)."""
+        self.annotations_path.parent.mkdir(parents=True, exist_ok=True)
+        self.annotations_path.write_text(
+            json.dumps(dict(self.annotations), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    # ── coordinate mapping ─────────────────────────────────────────
+    def _display_to_original(self, dx, dy):
+        """Map display-space click to original-image coordinates."""
+        ox = int((dx - self.offset_x) / self.scale)
+        oy = int((dy - self.offset_y) / self.scale)
+        return ox, oy
+
+    # ── mouse callback ─────────────────────────────────────────────
+    def _on_mouse(self, event, x, y, flags, param):
+        if self.orig_image is None:
             return
-            
         if event == cv2.EVENT_LBUTTONDOWN:
-            # Left click = mark P1
-            self._sample_point(x, y, "p1")
+            self._mark(x, y, "p1")
         elif event == cv2.EVENT_RBUTTONDOWN:
-            # Right click = mark P2
-            self._sample_point(x, y, "p2")
-    
-    def _sample_point(self, x, y, marker_type):
-        """Sample HSV at clicked point"""
-        # Get HSV values in a small region around the click
-        hsv = cv2.cvtColor(self.current_image, cv2.COLOR_BGR2HSV)
-        
-        # Sample 5x5 region
-        h, w = hsv.shape[:2]
-        x1, y1 = max(0, x-2), max(0, y-2)
-        x2, y2 = min(w, x+3), min(h, y+3)
-        
-        region = hsv[y1:y2, x1:x2]
-        h_vals = region[:, :, 0].flatten()
-        s_vals = region[:, :, 1].flatten()
-        v_vals = region[:, :, 2].flatten()
-        
-        point_data = {
-            "path": self.current_path,
-            "x": x, "y": y,
-            "h_mean": float(np.mean(h_vals)),
-            "h_min": float(np.min(h_vals)),
-            "h_max": float(np.max(h_vals)),
-            "s_mean": float(np.mean(s_vals)),
-            "s_min": float(np.min(s_vals)),
-            "s_max": float(np.max(s_vals)),
-            "v_mean": float(np.mean(v_vals)),
-            "v_min": float(np.min(v_vals)),
-            "v_max": float(np.max(v_vals)),
-        }
-        
-        if marker_type == "p1":
-            self.p1_points.append(point_data)
-            color = (0, 255, 255)  # Yellow
-            label = f"P1 H:{point_data['h_mean']:.0f}"
-        else:
-            self.p2_points.append(point_data)
-            color = (255, 255, 0)  # Cyan
-            label = f"P2 H:{point_data['h_mean']:.0f}"
-        
-        # Draw marker on display
-        cv2.circle(self.display_image, (x, y), 10, color, 2)
-        cv2.putText(self.display_image, label, (x+15, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
-        cv2.imshow(self.window_name, self.display_image)
-        
-        print(f"  Marked {marker_type.upper()} at ({x},{y}) - H:{point_data['h_mean']:.0f} S:{point_data['s_mean']:.0f} V:{point_data['v_mean']:.0f}")
-    
-    def annotate(self, folder="debug_failures"):
-        """Run annotation on images"""
-        print("=" * 70)
-        print("  HSV Range Calculator")
-        print("=" * 70)
-        print("\n  Instructions:")
-        print("    Left Click  = Mark P1 (yellow arrow)")
-        print("    Right Click = Mark P2 (blue arrow)")
-        print("    Space       = Next image")
-        print("    Q           = Finish and calculate")
-        print("-" * 70)
-        
-        # Load images
-        images = sorted(glob.glob(os.path.join(folder, "*.png")))
-        if not images:
-            print(f"No images found in {folder}/")
+            self._mark(x, y, "p2")
+
+    def _mark(self, dx, dy, marker_type):
+        ox, oy = self._display_to_original(dx, dy)
+        hsv = cv2.cvtColor(self.orig_image, cv2.COLOR_BGR2HSV)
+        sample = _sample_patch(hsv, ox, oy)
+        point = {"x": ox, "y": oy, **sample}
+        self.annotations[self.current_path][marker_type].append(point)
+        self._save()
+
+        # Visual feedback on display
+        color = (0, 255, 255) if marker_type == "p1" else (255, 255, 0)
+        label = f"{marker_type.upper()} H:{sample['h_mean']:.0f}"
+        cv2.circle(self.display_image, (dx, dy), 12, color, 2)
+        cv2.putText(
+            self.display_image, label, (dx + 18, dy),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1,
+        )
+        cv2.imshow(self.window, self.display_image)
+        print(f"  [{marker_type.upper()}] ({ox},{oy})  "
+              f"H={sample['h_mean']:.0f} S={sample['s_mean']:.0f} V={sample['v_mean']:.0f}")
+
+    # ── per-image display ──────────────────────────────────────────
+    def _show_image(self, img_path: Path):
+        self.current_path = str(img_path.relative_to(self.image_dir))
+        self.orig_image = cv2.imread(str(img_path))
+        if self.orig_image is None:
             return
-        
-        cv2.namedWindow(self.window_name)
-        cv2.setMouseCallback(self.window_name, self.mouse_callback)
-        
+
+        h, w = self.orig_image.shape[:2]
+        self.scale = min(DISPLAY_MAX_W / w, DISPLAY_MAX_H / h, 1.0)
+        new_w = int(w * self.scale)
+        new_h = int(h * self.scale)
+        self.offset_x = 0
+        self.offset_y = 0
+
+        display = cv2.resize(self.orig_image, (new_w, new_h))
+
+        # Redraw existing marks for this image
+        for mark in self.annotations[self.current_path].get("p1", []):
+            dx = int(mark["x"] * self.scale + self.offset_x)
+            dy = int(mark["y"] * self.scale + self.offset_y)
+            cv2.circle(display, (dx, dy), 12, (0, 255, 255), 2)
+        for mark in self.annotations[self.current_path].get("p2", []):
+            dx = int(mark["x"] * self.scale + self.offset_x)
+            dy = int(mark["y"] * self.scale + self.offset_y)
+            cv2.circle(display, (dx, dy), 12, (255, 255, 0), 2)
+
+        # Progress bar
+        p1_count = len(self.annotations[self.current_path]["p1"])
+        p2_count = len(self.annotations[self.current_path]["p2"])
+        status = (
+            f"[{self.current_index}/{self.total_images}]  {img_path.name}  "
+            f"| P1:{p1_count}  P2:{p2_count}"
+        )
+        cv2.putText(
+            display, status, (10, 30),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2,
+        )
+
+        self.display_image = display
+        cv2.imshow(self.window, display)
+
+    # ── main loop ──────────────────────────────────────────────────
+    def run(self):
+        images = sorted(
+            p for p in self.image_dir.glob("*.png")
+            if p.suffix.lower() == ".png"
+        )
+        if not images:
+            print(f"No PNG images found in {self.image_dir}")
+            return
+
+        self.total_images = len(images)
+
+        # Count already-complete images (both P1 and P2 marked at least once)
+        complete = sum(
+            1 for p in images
+            if len(self.annotations.get(str(p.relative_to(self.image_dir)), {}).get("p1", [])) > 0
+            and len(self.annotations.get(str(p.relative_to(self.image_dir)), {}).get("p2", [])) > 0
+        )
+        total_marks = sum(
+            len(v["p1"]) + len(v["p2"]) for v in self.annotations.values()
+        )
+
+        print("=" * 65)
+        print("  HSV Range Calibrator")
+        print("=" * 65)
+        print(f"  Images: {self.total_images}  |  Annotated: {complete} complete  |  "
+              f"Marks: {total_marks}")
+        print()
+        print("  L-click = P1 (gold)    R-click = P2 (cyan)")
+        print("  Space   = next image   S = skip   Z = undo   Q = finish")
+        print("-" * 65)
+
+        cv2.namedWindow(self.window)
+        cv2.setMouseCallback(self.window, self._on_mouse)
+
         for i, img_path in enumerate(images):
-            self.current_path = img_path
-            self.current_image = cv2.imread(img_path)
-            if self.current_image is None:
-                continue
-            
-            # Scale for display
-            h, w = self.current_image.shape[:2]
-            scale = min(1200/w, 800/h, 1.0)
-            if scale < 1.0:
-                new_w, new_h = int(w*scale), int(h*scale)
-                self.current_image = cv2.resize(self.current_image, (new_w, new_h))
-            
-            self.display_image = self.current_image.copy()
-            
-            # Add filename
-            filename = os.path.basename(img_path)
-            cv2.putText(self.display_image, f"[{i+1}/{len(images)}] {filename}", 
-                       (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-            
-            print(f"\n  Image {i+1}/{len(images)}: {filename}")
-            cv2.imshow(self.window_name, self.display_image)
-            
+            self.current_index = i + 1
+            self._show_image(img_path)
+
             while True:
                 key = cv2.waitKey(0) & 0xFF
-                if key == ord(' '):  # Space = next
+                if key == ord(" "):   # next
                     break
-                elif key == ord('q') or key == ord('Q'):  # Q = finish
+                elif key == ord("s") or key == ord("S"):  # skip
+                    print(f"  Skipped: {img_path.name}")
+                    break
+                elif key == ord("z") or key == ord("Z"):  # undo
+                    self._undo_last()
+                    self._show_image(img_path)
+                elif key == ord("q") or key == ord("Q") or key == 27:  # quit / Esc
                     cv2.destroyAllWindows()
-                    self._calculate_ranges()
+                    self._print_results()
                     return
-        
+
         cv2.destroyAllWindows()
-        self._calculate_ranges()
-    
-    def _calculate_ranges(self):
-        """Calculate optimal HSV ranges from annotated points"""
-        print("\n" + "=" * 70)
-        print("  CALCULATING OPTIMAL PARAMETERS")
-        print("=" * 70)
-        
-        if not self.p1_points and not self.p2_points:
-            print("  No points annotated!")
-            return
-        
-        # Calculate P1 range
-        if self.p1_points:
-            p1_h = [p["h_mean"] for p in self.p1_points]
-            p1_s = [p["s_mean"] for p in self.p1_points]
-            p1_v = [p["v_mean"] for p in self.p1_points]
-            
-            # Use percentile to exclude outliers
-            p1_h_low = max(0, int(np.percentile(p1_h, 5) - 5))
-            p1_h_high = min(180, int(np.percentile(p1_h, 95) + 5))
-            p1_s_low = max(0, int(np.percentile(p1_s, 5) - 20))
-            p1_v_low = max(0, int(np.percentile(p1_v, 5) - 20))
-            
-            print(f"\n  P1 (Yellow) - {len(self.p1_points)} samples:")
-            print(f"    H range: {min(p1_h):.0f} - {max(p1_h):.0f} (mean: {np.mean(p1_h):.0f})")
-            print(f"    S range: {min(p1_s):.0f} - {max(p1_s):.0f} (mean: {np.mean(p1_s):.0f})")
-            print(f"    V range: {min(p1_v):.0f} - {max(p1_v):.0f} (mean: {np.mean(p1_v):.0f})")
-            print(f"    Recommended: H[{p1_h_low}-{p1_h_high}] S[{p1_s_low}-255] V[{p1_v_low}-255]")
-        
-        # Calculate P2 range
-        if self.p2_points:
-            p2_h = [p["h_mean"] for p in self.p2_points]
-            p2_s = [p["s_mean"] for p in self.p2_points]
-            p2_v = [p["v_mean"] for p in self.p2_points]
-            
-            p2_h_low = max(0, int(np.percentile(p2_h, 5) - 5))
-            p2_h_high = min(180, int(np.percentile(p2_h, 95) + 5))
-            p2_s_low = max(0, int(np.percentile(p2_s, 5) - 20))
-            p2_v_low = max(0, int(np.percentile(p2_v, 5) - 20))
-            
-            print(f"\n  P2 (Blue) - {len(self.p2_points)} samples:")
-            print(f"    H range: {min(p2_h):.0f} - {max(p2_h):.0f} (mean: {np.mean(p2_h):.0f})")
-            print(f"    S range: {min(p2_s):.0f} - {max(p2_s):.0f} (mean: {np.mean(p2_s):.0f})")
-            print(f"    V range: {min(p2_v):.0f} - {max(p2_v):.0f} (mean: {np.mean(p2_v):.0f})")
-            print(f"    Recommended: H[{p2_h_low}-{p2_h_high}] S[{p2_s_low}-255] V[{p2_v_low}-255]")
-        
-        # Generate code
-        print("\n" + "-" * 70)
-        print("  Copy to color_detector.py:")
-        print("-" * 70)
-        
-        if self.p1_points:
-            print(f"P1_HSV_LOWER = np.array([{p1_h_low}, {p1_s_low}, {p1_v_low}])")
-            print(f"P1_HSV_UPPER = np.array([{p1_h_high}, 255, 255])")
-        
-        if self.p2_points:
-            print(f"P2_HSV_LOWER = np.array([{p2_h_low}, {p2_s_low}, {p2_v_low}])")
-            print(f"P2_HSV_UPPER = np.array([{p2_h_high}, 255, 255])")
-        
-        print("-" * 70)
-        
-        # Save annotations
-        data = {"p1": self.p1_points, "p2": self.p2_points}
-        with open("hsv_annotations.json", "w") as f:
-            json.dump(data, f, indent=2)
-        print(f"\n  Annotations saved to hsv_annotations.json")
-        print("=" * 70)
+        self._print_results()
+
+    def _undo_last(self):
+        """Remove the most recent mark on the current image."""
+        marks_p1 = self.annotations[self.current_path]["p1"]
+        marks_p2 = self.annotations[self.current_path]["p2"]
+        if marks_p2:
+            removed = marks_p2.pop()
+            print(f"  Undo P2 at ({removed['x']},{removed['y']})")
+        elif marks_p1:
+            removed = marks_p1.pop()
+            print(f"  Undo P1 at ({removed['x']},{removed['y']})")
+        else:
+            print("  Nothing to undo")
+        self._save()
+
+    # ── results ────────────────────────────────────────────────────
+    def _print_results(self):
+        p1_h, p1_s, p1_v = [], [], []
+        p2_h, p2_s, p2_v = [], [], []
+
+        for path, marks in self.annotations.items():
+            for m in marks["p1"]:
+                p1_h.append(m["h_mean"])
+                p1_s.append(m["s_mean"])
+                p1_v.append(m["v_mean"])
+            for m in marks["p2"]:
+                p2_h.append(m["h_mean"])
+                p2_s.append(m["s_mean"])
+                p2_v.append(m["v_mean"])
+
+        print("\n" + "=" * 65)
+        print("  CALIBRATED HSV THRESHOLDS")
+        print("=" * 65)
+
+        results: dict[str, dict] = {}
+
+        if p1_h:
+            h_low = int(np.percentile(p1_h, 5) - 8)
+            h_high = int(np.percentile(p1_h, 95) + 8)
+            s_low = int(np.percentile(p1_s, 5) - 15)
+            v_low = int(np.percentile(p1_v, 5) - 15)
+            h_low = max(0, h_low)
+            h_high = min(180, h_high)
+            s_low = max(0, s_low)
+            v_low = max(0, v_low)
+
+            print(f"\n  P1 (golden) — {len(p1_h)} samples from "
+                  f"{sum(1 for v in self.annotations.values() if v['p1'])} images")
+            print(f"    H:  p5={np.percentile(p1_h,5):.0f}  "
+                  f"p50={np.percentile(p1_h,50):.0f}  "
+                  f"p95={np.percentile(p1_h,95):.0f}")
+            print(f"    S:  p5={np.percentile(p1_s,5):.0f}  "
+                  f"p50={np.percentile(p1_s,50):.0f}  "
+                  f"p95={np.percentile(p1_s,95):.0f}")
+            print(f"    V:  p5={np.percentile(p1_v,5):.0f}  "
+                  f"p50={np.percentile(p1_v,50):.0f}  "
+                  f"p95={np.percentile(p1_v,95):.0f}")
+
+            results["p1"] = {
+                "samples": len(p1_h),
+                "h_low": h_low, "h_high": h_high,
+                "s_low": s_low, "v_low": v_low,
+                "distributions": {
+                    "h": _dist(p1_h), "s": _dist(p1_s), "v": _dist(p1_v),
+                },
+            }
+
+        if p2_h:
+            h_low2 = int(np.percentile(p2_h, 5) - 8)
+            h_high2 = int(np.percentile(p2_h, 95) + 8)
+            s_low2 = int(np.percentile(p2_s, 5) - 15)
+            v_low2 = int(np.percentile(p2_v, 5) - 15)
+            h_low2 = max(0, h_low2)
+            h_high2 = min(180, h_high2)
+            s_low2 = max(0, s_low2)
+            v_low2 = max(0, v_low2)
+
+            print(f"\n  P2 (cyan) — {len(p2_h)} samples from "
+                  f"{sum(1 for v in self.annotations.values() if v['p2'])} images")
+            print(f"    H:  p5={np.percentile(p2_h,5):.0f}  "
+                  f"p50={np.percentile(p2_h,50):.0f}  "
+                  f"p95={np.percentile(p2_h,95):.0f}")
+            print(f"    S:  p5={np.percentile(p2_s,5):.0f}  "
+                  f"p50={np.percentile(p2_s,50):.0f}  "
+                  f"p95={np.percentile(p2_s,95):.0f}")
+            print(f"    V:  p5={np.percentile(p2_v,5):.0f}  "
+                  f"p50={np.percentile(p2_v,50):.0f}  "
+                  f"p95={np.percentile(p2_v,95):.0f}")
+
+            results["p2"] = {
+                "samples": len(p2_h),
+                "h_low": h_low2, "h_high": h_high2,
+                "s_low": s_low2, "v_low": v_low2,
+                "distributions": {
+                    "h": _dist(p2_h), "s": _dist(p2_s), "v": _dist(p2_v),
+                },
+            }
+
+        # Print copy-paste code
+        if results:
+            print("\n" + "-" * 65)
+            print("  Copy to color_detector.py:")
+            print("-" * 65)
+            for pid in ("p1", "p2"):
+                if pid in results:
+                    r = results[pid]
+                    key = pid.upper()
+                    print(f"{key}_HSV_LOWER = np.array([{r['h_low']}, {r['s_low']}, {r['v_low']}])")
+                    print(f"{key}_HSV_UPPER = np.array([{r['h_high']}, 255, 255])")
+            print("-" * 65)
+
+        # Save report
+        report = {
+            "description": "HSV thresholds calibrated from manual annotations on live-capture screenshots",
+            "source": str(self.image_dir),
+            "total_images": self.total_images,
+            "annotated_images": len(self.annotations),
+            "thresholds": results,
+        }
+        DEFAULT_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        DEFAULT_REPORT_PATH.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8",
+        )
+        print(f"\n  Report saved: {DEFAULT_REPORT_PATH}")
+        print(f"  Annotations:  {self.annotations_path}")
+        print("=" * 65)
+
+
+def _dist(values):
+    return {
+        "p5": round(float(np.percentile(values, 5)), 1),
+        "p25": round(float(np.percentile(values, 25)), 1),
+        "p50": round(float(np.percentile(values, 50)), 1),
+        "p75": round(float(np.percentile(values, 75)), 1),
+        "p95": round(float(np.percentile(values, 95)), 1),
+    }
+
+
+# ── cli ─────────────────────────────────────────────────────────────
+def main():
+    parser = argparse.ArgumentParser(
+        description="HSV calibrator — click P1/P2 markers on screenshots"
+    )
+    parser.add_argument(
+        "--dir", default=str(REPO_ROOT / "debug_failures"),
+        help="Directory containing PNG screenshots",
+    )
+    parser.add_argument(
+        "--output", default=str(DEFAULT_ANNOTATIONS_FILE),
+        help="Path for incremental annotations JSON",
+    )
+    args = parser.parse_args()
+
+    image_dir = Path(args.dir)
+    if not image_dir.exists():
+        print(f"ERROR: directory not found: {image_dir}")
+        sys.exit(1)
+
+    annotator = HSVAnnotator(image_dir, Path(args.output))
+    annotator.run()
 
 
 if __name__ == "__main__":
-    annotator = HSVAnnotator()
-    annotator.annotate("debug_failures")
+    main()

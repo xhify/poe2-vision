@@ -26,6 +26,8 @@ class ParameterTunerGUI(ctk.CTk):
         self.current_image_path = None
         self.image_list = []
         self.image_index = 0
+        self.auto_update_enabled = True
+        self.auto_after_id = None
         
         # Load templates
         self.t1 = cv2.imread("template_p1.png", cv2.IMREAD_GRAYSCALE)
@@ -35,6 +37,8 @@ class ParameterTunerGUI(ctk.CTk):
         
         # Build UI
         self._build_ui()
+        self._update_label()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         
         # Load initial images
         self._load_image_list()
@@ -49,8 +53,19 @@ class ParameterTunerGUI(ctk.CTk):
         self.frame_controls = ctk.CTkScrollableFrame(self, width=350)
         self.frame_controls.grid(row=0, column=0, padx=10, pady=10, sticky="nsew")
         
-        # File controls
-        ctk.CTkLabel(self.frame_controls, text="图片选择", font=("Microsoft YaHei", 14, "bold")).pack(pady=(10, 5))
+        # Input controls
+        ctk.CTkLabel(self.frame_controls, text="输入源", font=("Microsoft YaHei", 14, "bold")).pack(pady=(10, 5))
+
+        self.switch_auto_update = ctk.CTkSwitch(
+            self.frame_controls,
+            text="参数变化自动刷新",
+            command=self._set_auto_update_enabled,
+        )
+        self.switch_auto_update.select()
+        self.switch_auto_update.pack(pady=5, padx=10, fill="x")
+
+        self.lbl_auto_status = ctk.CTkLabel(self.frame_controls, text="自动刷新: 开", wraplength=330)
+        self.lbl_auto_status.pack(pady=3)
         
         self.btn_load = ctk.CTkButton(self.frame_controls, text="加载图片文件夹", command=self._load_folder)
         self.btn_load.pack(pady=5, padx=10, fill="x")
@@ -76,22 +91,22 @@ class ParameterTunerGUI(ctk.CTk):
         self.lbl_p1_h = ctk.CTkLabel(self.frame_controls, text="H: 15-50")
         self.lbl_p1_h.pack()
         self.slider_p1_h_low = ctk.CTkSlider(self.frame_controls, from_=0, to=180, command=lambda v: self._update_label())
-        self.slider_p1_h_low.set(15)
+        self.slider_p1_h_low.set(24)
         self.slider_p1_h_low.pack(padx=10, fill="x")
         self.slider_p1_h_high = ctk.CTkSlider(self.frame_controls, from_=0, to=180, command=lambda v: self._update_label())
-        self.slider_p1_h_high.set(50)
+        self.slider_p1_h_high.set(32)
         self.slider_p1_h_high.pack(padx=10, fill="x")
         
         self.lbl_p1_s = ctk.CTkLabel(self.frame_controls, text="S: 40-255")
         self.lbl_p1_s.pack()
         self.slider_p1_s_low = ctk.CTkSlider(self.frame_controls, from_=0, to=255, command=lambda v: self._update_label())
-        self.slider_p1_s_low.set(40)
+        self.slider_p1_s_low.set(110)
         self.slider_p1_s_low.pack(padx=10, fill="x")
         
         self.lbl_p1_v = ctk.CTkLabel(self.frame_controls, text="V: 80-255")
         self.lbl_p1_v.pack()
         self.slider_p1_v_low = ctk.CTkSlider(self.frame_controls, from_=0, to=255, command=lambda v: self._update_label())
-        self.slider_p1_v_low.set(80)
+        self.slider_p1_v_low.set(110)
         self.slider_p1_v_low.pack(padx=10, fill="x")
         
         # --- P2 Blue Parameters ---
@@ -100,22 +115,22 @@ class ParameterTunerGUI(ctk.CTk):
         self.lbl_p2_h = ctk.CTkLabel(self.frame_controls, text="H: 80-105")
         self.lbl_p2_h.pack()
         self.slider_p2_h_low = ctk.CTkSlider(self.frame_controls, from_=0, to=180, command=lambda v: self._update_label())
-        self.slider_p2_h_low.set(80)
+        self.slider_p2_h_low.set(90)
         self.slider_p2_h_low.pack(padx=10, fill="x")
         self.slider_p2_h_high = ctk.CTkSlider(self.frame_controls, from_=0, to=180, command=lambda v: self._update_label())
-        self.slider_p2_h_high.set(105)
+        self.slider_p2_h_high.set(100)
         self.slider_p2_h_high.pack(padx=10, fill="x")
         
         self.lbl_p2_s = ctk.CTkLabel(self.frame_controls, text="S: 60-255")
         self.lbl_p2_s.pack()
         self.slider_p2_s_low = ctk.CTkSlider(self.frame_controls, from_=0, to=255, command=lambda v: self._update_label())
-        self.slider_p2_s_low.set(60)
+        self.slider_p2_s_low.set(110)
         self.slider_p2_s_low.pack(padx=10, fill="x")
         
         self.lbl_p2_v = ctk.CTkLabel(self.frame_controls, text="V: 60-255")
         self.lbl_p2_v.pack()
         self.slider_p2_v_low = ctk.CTkSlider(self.frame_controls, from_=0, to=255, command=lambda v: self._update_label())
-        self.slider_p2_v_low.set(60)
+        self.slider_p2_v_low.set(100)
         self.slider_p2_v_low.pack(padx=10, fill="x")
         
         # --- Detection Settings ---
@@ -203,6 +218,10 @@ class ParameterTunerGUI(ctk.CTk):
         self._last_p1_mask = None
         self._last_p2_mask = None
         self._last_result_img = None
+        self._panel_images = {}
+        self._resize_after_id = None
+        for canvas in (self.canvas_orig, self.canvas_p1, self.canvas_p2, self.canvas_result):
+            canvas.bind("<Configure>", self._on_panel_resize)
     
     def _update_label(self):
         """Update all labels with current slider values"""
@@ -216,6 +235,32 @@ class ParameterTunerGUI(ctk.CTk):
         
         self.lbl_threshold.configure(text=f"模板阈值: {self.slider_threshold.get():.2f}")
         self.lbl_sat_boost.configure(text=f"饱和度增强: {int(self.slider_sat_boost.get())}")
+        self._schedule_auto_detection()
+
+    def _set_auto_update_enabled(self):
+        """Enable or disable automatic detection refresh for the loaded image."""
+        self.auto_update_enabled = bool(self.switch_auto_update.get())
+        status = "开" if self.auto_update_enabled else "关"
+        self.lbl_auto_status.configure(text=f"自动刷新: {status}")
+        if self.auto_update_enabled:
+            self._schedule_auto_detection(delay_ms=0)
+        elif self.auto_after_id is not None:
+            self.after_cancel(self.auto_after_id)
+            self.auto_after_id = None
+
+    def _schedule_auto_detection(self, delay_ms=120):
+        """Debounce slider changes and refresh detection on the current image."""
+        if not getattr(self, "auto_update_enabled", False):
+            return
+        if self.current_image is None:
+            return
+        if self.auto_after_id is not None:
+            try:
+                self.after_cancel(self.auto_after_id)
+            except Exception:
+                pass
+            self.auto_after_id = None
+        self.auto_after_id = self.after(delay_ms, self._run_detection)
     
     def _load_folder(self):
         """Load images from folder"""
@@ -235,7 +280,7 @@ class ParameterTunerGUI(ctk.CTk):
             self.image_list.sort()
             if self.image_list:
                 self._load_current_image()
-    
+
     def _load_current_image(self):
         """Load and display current image"""
         if not self.image_list:
@@ -251,15 +296,20 @@ class ParameterTunerGUI(ctk.CTk):
         self.canvas_p1.configure(image=None, text="运行检测后显示")
         self.canvas_p2.configure(image=None, text="运行检测后显示")
         self.canvas_result.configure(image=None, text="运行检测后显示")
+        for panel in (self.canvas_p1, self.canvas_p2, self.canvas_result):
+            self._panel_images.pop(panel, None)
         
         filename = os.path.basename(self.current_image_path)
         self.lbl_filename.configure(text=filename)
         self.lbl_index.configure(text=f"{self.image_index + 1}/{len(self.image_list)}")
+        self._schedule_auto_detection(delay_ms=0)
     
-    def _display_in_panel(self, panel, img_bgr, scale=0.35):
+    def _display_in_panel(self, panel, img_bgr, scale=None, remember=True):
         """Display image in a specific panel"""
         if img_bgr is None:
             return
+        if remember:
+            self._panel_images[panel] = img_bgr.copy()
         
         # Initialize image storage if not exists
         if not hasattr(self, '_stored_images'):
@@ -267,8 +317,17 @@ class ParameterTunerGUI(ctk.CTk):
         
         # Resize for display
         h, w = img_bgr.shape[:2]
-        new_w = int(w * scale)
-        new_h = int(h * scale)
+        if scale is None:
+            available_w = max(1, panel.winfo_width() - 12)
+            available_h = max(1, panel.winfo_height() - 12)
+            if available_w <= 24 or available_h <= 24:
+                available_w = max(1, panel.master.winfo_width() - 24)
+                available_h = max(1, panel.master.winfo_height() - 44)
+            if available_w <= 24 or available_h <= 24:
+                available_w, available_h = 420, 300
+            scale = min(available_w / max(1, w), available_h / max(1, h), 1.0)
+        new_w = max(1, int(w * scale))
+        new_h = max(1, int(h * scale))
         
         img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
         img_resized = cv2.resize(img_rgb, (new_w, new_h))
@@ -287,6 +346,23 @@ class ParameterTunerGUI(ctk.CTk):
             panel.configure(image=ctk_img, text="")
         except Exception as e:
             print(f"Image display error: {e}")
+
+    def _on_panel_resize(self, _event=None):
+        """Refresh panel images when the window or grid cell changes size."""
+        if not getattr(self, "_panel_images", None):
+            return
+        if self._resize_after_id is not None:
+            try:
+                self.after_cancel(self._resize_after_id)
+            except Exception:
+                pass
+        self._resize_after_id = self.after(80, self._refresh_panel_images)
+
+    def _refresh_panel_images(self):
+        """Render remembered panel images at the current widget sizes."""
+        self._resize_after_id = None
+        for panel, img_bgr in list(self._panel_images.items()):
+            self._display_in_panel(panel, img_bgr, remember=False)
     
     def _prev_image(self):
         if self.image_list and self.image_index > 0:
@@ -315,6 +391,7 @@ class ParameterTunerGUI(ctk.CTk):
     
     def _run_detection(self):
         """Run detection on current image with current parameters"""
+        self.auto_after_id = None
         if self.current_image is None:
             self.lbl_result.configure(text="请先加载图片!", text_color="red")
             return
@@ -461,6 +538,16 @@ threshold={params['threshold']:.2f}
         self.clipboard_clear()
         self.clipboard_append(code)
         self.lbl_result.configure(text="参数代码已复制到剪贴板!", text_color="green")
+
+    def _on_close(self):
+        """Cancel pending image refresh before closing."""
+        if self.auto_after_id is not None:
+            try:
+                self.after_cancel(self.auto_after_id)
+            except Exception:
+                pass
+            self.auto_after_id = None
+        self.destroy()
 
 
 if __name__ == "__main__":
