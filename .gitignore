@@ -5,6 +5,7 @@ build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
 
 # 虚拟环境
 .venv/
@@ -14,6 +15,8 @@ wheels/
 # 调试产物（运行时生成）
 debug_*.png
 frame_poe2*.png
+game_screenshot.png
+game_exclusions.jpg
 th[0-9].png
 *_value.png
 debug_log.txt
@@ -21,13 +24,24 @@ stability_test_*.log
 hsv_annotations.json
 debug_failures/
 tmp*/
+.tmp/
 
-# YOLO 训练输出（可重现）
+# YOLO 训练输出与离线大数据集（可重现 / 本地保留）
 runs/
 wandb/
+Ultralytics/
+yolo_dataset/POE2.yolov11/
+yolo_dataset/images/source/
+
+# 自动生成的评测与可视化报告
+docs/reports/
 
 # 预训练模型权重（从 ultralytics 下载）
 models/*.pt
+
+# Web 前端依赖与构建产物
+web/**/node_modules/
+web/**/dist/
 
 # IDE/Agent 配置
 .agent/
@@ -40,3 +54,4 @@ skills-lock.json
 
 # 运行时配置（用户相关）
 settings.json
+poe2_follower_settings.json
