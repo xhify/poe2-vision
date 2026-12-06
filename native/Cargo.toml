@@ -1,0 +1,45 @@
+[package]
+name = "poe2-follower"
+version = "0.1.0"
+edition = "2024"
+description = "PoE 2 Dual-Player Auto-Follow Assistant (Native Rust + WGC + ONNX Runtime + Pure Pursuit + egui)"
+
+[features]
+default = ["directml"]
+directml = ["ort/directml"]
+cuda = ["ort/cuda"]
+tensorrt = ["ort/tensorrt"]
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+crossbeam-channel = "0.5"
+eframe = "0.31"
+egui = "0.31"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
+parking_lot = "0.12"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+vigem-client = "0.1.4"
+windows-capture = "2.0"
+
+[dependencies.windows]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

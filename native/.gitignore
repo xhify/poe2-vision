@@ -1,0 +1,4 @@
+target/
+runtime/*.dll
+runtime/*.nupkg
+poe2_follower_settings.json
