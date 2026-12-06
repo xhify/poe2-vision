@@ -1,9 +1,11 @@
 import importlib
+import json
 import sys
 import threading
 import time
 import types
 import unittest
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -65,6 +67,7 @@ def _install_platform_stubs():
 
     pygetwindow_module = types.ModuleType("pygetwindow")
     pygetwindow_module.getWindowsWithTitle = lambda _title: []
+    pygetwindow_module.getAllWindows = lambda: []
     sys.modules["pygetwindow"] = pygetwindow_module
 
     vgamepad_module = types.ModuleType("vgamepad")
@@ -191,6 +194,7 @@ class _BotStub:
         self.overlay_enabled = None
         self.detection_mode_calls = []
         self.capture_backend_calls = []
+        self.capture_target_calls = []
 
     def update_config(self, config):
         self.config = config
@@ -210,6 +214,9 @@ class _BotStub:
     def set_capture_backend(self, backend):
         self.capture_backend_calls.append(backend)
 
+    def set_capture_target(self, target):
+        self.capture_target_calls.append(target)
+
 
 class _LogCapture:
     def __init__(self):
@@ -217,6 +224,43 @@ class _LogCapture:
 
     def __call__(self, message):
         self.messages.append(message)
+
+
+class _LabelStub:
+    def __init__(self):
+        self.configure_calls = []
+
+    def configure(self, **kwargs):
+        self.configure_calls.append(kwargs)
+
+
+class _FrameStub:
+    shape = (720, 1280, 3)
+    dtype = "uint8"
+
+    def __init__(self, payload=b"frame"):
+        self.payload = payload
+
+    def tobytes(self):
+        return self.payload
+
+
+class _CaptureBotStub:
+    def __init__(self, frame):
+        self.frame = frame
+        self.state = auto_follow.BotState(
+            running=True,
+            detection_mode="yolo",
+            active_capture_backend="dxcam",
+            yolo_ready=True,
+            has_capture=True,
+        )
+
+    def get_state(self):
+        return self.state
+
+    def get_last_frame(self):
+        return self.frame
 
 
 class _ReadyDetector:
@@ -475,7 +519,9 @@ class YoloLifecycleTests(unittest.TestCase):
         bot.on_log(log_messages.append)
         try:
             with mock.patch.object(auto_follow, "CaptureThread", _FailingCaptureThread):
-                bot.start()
+                with mock.patch.object(auto_follow.FollowerBot, "_setup_monitor", return_value=True):
+                    bot.monitor = {"top": 0, "left": 0, "width": 100, "height": 100}
+                    bot.start()
 
             self.assertFalse(bot.running)
             self.assertIsNone(bot.thread)
@@ -483,6 +529,26 @@ class YoloLifecycleTests(unittest.TestCase):
             self.assertFalse(bot.get_state().running)
             self.assertTrue(
                 any("截图初始化失败" in message for message in log_messages),
+                log_messages,
+            )
+        finally:
+            bot.stop()
+
+    def test_follower_bot_does_not_fallback_to_primary_monitor_when_game_missing(self):
+        log_messages = []
+
+        bot = auto_follow.FollowerBot()
+        bot.on_log(log_messages.append)
+        try:
+            self.assertIsNone(bot.monitor)
+
+            bot.start()
+
+            self.assertFalse(bot.running)
+            self.assertIsNone(bot.thread)
+            self.assertIsNone(bot.capture_thread)
+            self.assertTrue(
+                any("游戏窗口未找到" in message for message in log_messages),
                 log_messages,
             )
         finally:
@@ -523,6 +589,7 @@ class YoloLifecycleTests(unittest.TestCase):
                 "detection_mode": "yolo",
                 "yolo_model_path": "runs/custom/weights/best.pt",
                 "capture_backend": "dxcam",
+                "capture_target": "auto",
             }
         )
         app.bot = _BotStub()
@@ -534,6 +601,7 @@ class YoloLifecycleTests(unittest.TestCase):
             [("yolo", "runs/custom/weights/best.pt")],
         )
         self.assertEqual(app.bot.capture_backend_calls, ["dxcam"])
+        self.assertEqual(app.bot.capture_target_calls, ["auto"])
 
     def test_capture_backend_change_updates_bot_settings_and_logs(self):
         app = gui.App.__new__(gui.App)
@@ -549,6 +617,192 @@ class YoloLifecycleTests(unittest.TestCase):
             any("mss" in message.lower() for message in app._append_log.messages),
             app._append_log.messages,
         )
+
+    def test_capture_target_change_updates_bot_settings_and_logs(self):
+        app = gui.App.__new__(gui.App)
+        app.settings = _SettingsStub({"capture_target": "auto"})
+        app.bot = _BotStub()
+        app._append_log = _LogCapture()
+        app.capture_target_options = {
+            "显示器 1: 1920x1080+0+0": "monitor:1",
+        }
+
+        gui.App._on_capture_target_change(app, "显示器 1: 1920x1080+0+0")
+
+        self.assertEqual(app.bot.capture_target_calls, ["monitor:1"])
+        self.assertEqual(app.settings.values["capture_target"], "monitor:1")
+        self.assertTrue(
+            any("显示器 1" in message for message in app._append_log.messages),
+            app._append_log.messages,
+        )
+
+    def test_apply_settings_restores_saved_capture_target(self):
+        app = gui.App.__new__(gui.App)
+        app.settings = _SettingsStub(
+            {
+                "follow_distance": 150,
+                "smooth_factor": 0.15,
+                "random_noise": 3000,
+                "threshold": 150,
+                "override_threshold": 3000,
+                "override_cooldown": 1.5,
+                "override_blend": 0.5,
+                "debug_enabled": False,
+                "auto_save_failures": True,
+                "overlay_enabled": False,
+                "detection_mode": "color",
+                "capture_backend": "dxcam",
+                "capture_target": "monitor:1",
+            }
+        )
+        app.bot = _BotStub()
+
+        gui.App._apply_settings_to_bot(app)
+
+        self.assertEqual(app.bot.capture_target_calls, ["monitor:1"])
+
+    def test_gui_yolo_capture_writes_metadata_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app = gui.App.__new__(gui.App)
+            app.yolo_base = tmpdir
+            app.timed_capture_count = 0
+            app.bot = _CaptureBotStub(_FrameStub())
+            app.settings = _SettingsStub(
+                {
+                    "capture_target": "monitor:1",
+                    "timed_capture_interval": 2.0,
+                    "yolo_model_path": "runs/custom/weights/best.pt",
+                }
+            )
+            app.lbl_capture_count = _LabelStub()
+            app._append_log = _LogCapture()
+
+            def fake_imwrite(path, _frame):
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_bytes(b"png")
+                return True
+
+            with mock.patch.object(gui.cv2, "imwrite", side_effect=fake_imwrite):
+                gui.App._save_yolo_frame(app, prefix="auto")
+
+            metadata_files = list((Path(tmpdir) / "images" / "source").glob("*.json"))
+            self.assertEqual(len(metadata_files), 1)
+
+            metadata = json.loads(metadata_files[0].read_text(encoding="utf-8"))
+            self.assertEqual(metadata["source"]["kind"], "yolo_capture")
+            self.assertEqual(metadata["source"]["prefix"], "auto")
+            self.assertEqual(metadata["capture"]["target"], "monitor:1")
+            self.assertEqual(metadata["capture"]["backend"], "dxcam")
+            self.assertEqual(metadata["detection"]["mode"], "yolo")
+            self.assertEqual(metadata["detection"]["model_path"], "runs/custom/weights/best.pt")
+            self.assertEqual(metadata["frame"]["shape"], [720, 1280, 3])
+
+    def test_gui_timed_capture_skips_duplicate_frames(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app = gui.App.__new__(gui.App)
+            app.yolo_base = tmpdir
+            app.timed_capture_count = 0
+            app.bot = _CaptureBotStub(_FrameStub(b"same-frame"))
+            app.settings = _SettingsStub(
+                {
+                    "capture_target": "monitor:1",
+                    "timed_capture_interval": 2.0,
+                    "yolo_model_path": "Default",
+                }
+            )
+            app.lbl_capture_count = _LabelStub()
+            app._append_log = _LogCapture()
+
+            writes = []
+
+            def fake_imwrite(path, _frame):
+                writes.append(path)
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_bytes(b"png")
+                return True
+
+            with mock.patch.object(gui.cv2, "imwrite", side_effect=fake_imwrite):
+                gui.App._save_yolo_frame(app, prefix="auto")
+                gui.App._save_yolo_frame(app, prefix="auto")
+
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(app.timed_capture_count, 1)
+            self.assertTrue(
+                any("Skipped duplicate" in message for message in app._append_log.messages),
+                app._append_log.messages,
+            )
+
+    def test_detection_failure_save_writes_metadata_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bot = auto_follow.FollowerBot()
+            try:
+                bot._failure_save_dir = tmpdir
+                bot.detection_mode = "color"
+                bot.capture_target = "monitor:1"
+                bot.active_capture_backend = "mss"
+
+                def fake_imwrite(path, _frame):
+                    Path(path).parent.mkdir(parents=True, exist_ok=True)
+                    Path(path).write_bytes(b"png")
+                    return True
+
+                with mock.patch.object(auto_follow.cv2, "imwrite", side_effect=fake_imwrite):
+                    result = bot._save_detection_failure(
+                        _FrameStub(),
+                        lost_who=["P1"],
+                        p1_conf=0.12,
+                        p2_conf=0.91,
+                        p1_detected=False,
+                        p2_detected=True,
+                    )
+
+                self.assertTrue(result.saved)
+                metadata_files = list(Path(tmpdir).glob("*.json"))
+                self.assertEqual(len(metadata_files), 1)
+
+                metadata = json.loads(metadata_files[0].read_text(encoding="utf-8"))
+                self.assertEqual(metadata["source"]["kind"], "detection_failure")
+                self.assertEqual(metadata["failure"]["lost_players"], ["P1"])
+                self.assertEqual(metadata["capture"]["target"], "monitor:1")
+                self.assertEqual(metadata["capture"]["backend"], "mss")
+                self.assertEqual(metadata["detection"]["mode"], "color")
+                self.assertEqual(metadata["detection"]["p1_confidence"], 0.12)
+                self.assertEqual(metadata["detection"]["p2_detected"], True)
+            finally:
+                bot.stop()
+
+    def test_setup_monitor_uses_selected_monitor_target(self):
+        bot = auto_follow.FollowerBot()
+        try:
+            bot.set_capture_target("monitor:1")
+
+            self.assertTrue(bot._setup_monitor())
+
+            self.assertEqual(bot.monitor, {"top": 0, "left": 0, "width": 1920, "height": 1080})
+        finally:
+            bot.stop()
+
+    def test_setup_monitor_uses_selected_window_target(self):
+        fake_window = types.SimpleNamespace(
+            title="Remote Game",
+            left=100,
+            top=200,
+            width=1280,
+            height=720,
+        )
+        with mock.patch.object(auto_follow.gw, "getWindowsWithTitle", return_value=[fake_window]):
+            bot = auto_follow.FollowerBot()
+            try:
+                bot.set_capture_target("window:Remote Game")
+
+                self.assertTrue(bot._setup_monitor())
+
+                self.assertEqual(
+                    bot.monitor,
+                    {"top": 240, "left": 108, "width": 1264, "height": 672},
+                )
+            finally:
+                bot.stop()
 
     def test_stale_yolo_load_is_ignored(self):
         bot = auto_follow.FollowerBot.__new__(auto_follow.FollowerBot)

@@ -10,6 +10,13 @@ from pathlib import Path
 DEFAULT_MODEL_PATH = "runs/poe2_yolo11s/weights/best.pt"
 
 
+def normalize_model_path(model_path=None):
+    """Return the effective .pt model path for a selection value."""
+    if model_path in (None, "", "Default"):
+        return str(Path(DEFAULT_MODEL_PATH))
+    return str(Path(model_path))
+
+
 class YoloDetector:
     """YOLO-based P1/P2 detector."""
     
@@ -21,7 +28,7 @@ class YoloDetector:
             model_path: Path to trained YOLO model (.pt file)
         """
         self.model = None
-        self.model_path = model_path or DEFAULT_MODEL_PATH
+        self.model_path = normalize_model_path(model_path)
         self._load_model()
     
     def _load_model(self):
@@ -32,7 +39,7 @@ class YoloDetector:
             model_file = Path(self.model_path)
             if not model_file.exists():
                 print(f"[YOLO] Model not found: {self.model_path}")
-                print("[YOLO] Please train a model first using train_yolo.py")
+                print("[YOLO] Please train a model first using training/train_yolo.py")
                 return False
             
             self.model = YOLO(str(model_file))
@@ -105,28 +112,27 @@ class YoloDetector:
         return p1_pos, p1_conf, p2_pos, p2_conf
 
 
-# Global instance for easy import
-_detector = None
 
-def get_yolo_detector(model_path=None):
-    """Get or create global YOLO detector instance."""
-    global _detector
-    if _detector is None:
-        _detector = YoloDetector(model_path)
-    return _detector
-
-
-def detect_yolo(img_bgr, model_path=None, conf_threshold=0.5):
+def create_detector(model_path=None):
     """
-    Convenience function for YOLO detection.
-    
-    Args:
-        img_bgr: BGR image
-        model_path: Optional custom model path
-        conf_threshold: Minimum confidence
-        
-    Returns:
-        (p1_pos, p1_conf, p2_pos, p2_conf)
+    Create a detector for the requested model path.
+
+    Prefer ONNX Runtime when a sibling .onnx file exists, otherwise fall back
+    to the ultralytics PyTorch backend.
     """
-    detector = get_yolo_detector(model_path)
-    return detector.detect(img_bgr, conf_threshold)
+    resolved_model_path = normalize_model_path(model_path)
+    pt_path = Path(resolved_model_path)
+    onnx_path = pt_path.with_suffix(".onnx")
+
+    if onnx_path.exists():
+        try:
+            from onnx_detector import OnnxDetector
+
+            detector = OnnxDetector(str(onnx_path))
+            if detector.is_ready():
+                return detector
+            print("[YOLO] ONNX detector failed to load, falling back to PyTorch")
+        except ImportError:
+            print("[YOLO] onnx_detector not available, using PyTorch backend")
+
+    return YoloDetector(resolved_model_path)

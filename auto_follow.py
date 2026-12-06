@@ -29,18 +29,11 @@ logging.basicConfig(
 logger = logging.getLogger('AutoFollow')
 from gamepad_reader import GamepadReader
 from overlay import GameOverlay
+from sample_recorder import SampleRecorder
 from tracker import KalmanTracker
 
-# GPU Acceleration (optional)
-try:
-    from gpu_matcher import GPUTemplateMatcher, CUDA_AVAILABLE
-    GPU_ENABLED = CUDA_AVAILABLE
-except ImportError:
-    GPU_ENABLED = False
-    logger.warning("[GPU] gpu_matcher not found, using CPU")
-
 # Color-based detection (fast)
-from color_detector import detect_hybrid, detect_hybrid_roi
+from color_detector import detect_hybrid_roi, draw_exclusion_zones
 
 # YOLO-based detection (accurate)
 try:
@@ -59,6 +52,63 @@ def normalize_capture_backend(backend):
     if normalized not in ("dxcam", "mss"):
         return "dxcam"
     return normalized
+
+
+def normalize_capture_target(target):
+    """Normalize capture target ids: auto, monitor:N, or window:title."""
+    value = str(target or "auto").strip()
+    lower_value = value.lower()
+    if lower_value == "auto":
+        return "auto"
+    if lower_value.startswith("monitor:"):
+        try:
+            monitor_index = int(value.split(":", 1)[1])
+        except ValueError:
+            return "auto"
+        return f"monitor:{monitor_index}" if monitor_index > 0 else "auto"
+    if lower_value.startswith("window:"):
+        title = value.split(":", 1)[1].strip()
+        return f"window:{title}" if title else "auto"
+    return "auto"
+
+
+def _window_to_monitor(win):
+    TITLE_BAR = 40
+    BORDER = 8
+    return {
+        "top": int(win.top) + TITLE_BAR,
+        "left": int(win.left) + BORDER,
+        "width": int(win.width) - (BORDER * 2),
+        "height": int(win.height) - TITLE_BAR - BORDER
+    }
+
+
+def list_capture_targets():
+    """Return available capture targets as (target_id, display_label) pairs."""
+    targets = [("auto", "自动查找 POE2")]
+
+    try:
+        for win in gw.getAllWindows():
+            title = str(getattr(win, "title", "")).strip()
+            width = int(getattr(win, "width", 0) or 0)
+            height = int(getattr(win, "height", 0) or 0)
+            if title and width > 0 and height > 0:
+                targets.append((f"window:{title}", f"窗口: {title}"))
+    except Exception as exc:
+        logger.warning(f"List windows failed: {exc}")
+
+    try:
+        with mss.mss() as sct:
+            for idx, monitor in enumerate(sct.monitors[1:], start=1):
+                label = (
+                    f"显示器 {idx}: {monitor['width']}x{monitor['height']}"
+                    f"+{monitor['left']}+{monitor['top']}"
+                )
+                targets.append((f"monitor:{idx}", label))
+    except Exception as exc:
+        logger.warning(f"List monitors failed: {exc}")
+
+    return targets
 
 
 class CaptureThread:
@@ -298,6 +348,7 @@ class FollowerBot:
         self.monitor = None
         self.capture_backend = "dxcam"
         self.active_capture_backend = "mss"
+        self.capture_target = "auto"
         
         # Templates
         self.t1 = None
@@ -340,6 +391,7 @@ class FollowerBot:
         self._p1_was_detected = True        # Track if P1 was detected last frame
         self._p2_was_detected = True        # Track if P2 was detected last frame
         self._failure_save_dir = "debug_failures"  # Directory for failure screenshots
+        self.sample_recorder = SampleRecorder()
         
         # Create failure save directory
         import os
@@ -363,6 +415,8 @@ class FollowerBot:
         # GUI callbacks (set by GUI)
         self.gui_callback = None   # For visualization updates
         self.log_callback = None   # For log messages
+
+        self.debug_mode = False    # Debug image saving off by default
         
         # Load resources immediately
         self._init_gamepad()
@@ -434,6 +488,54 @@ class FollowerBot:
         self.auto_save_failures = enabled
         logger.info(f"Auto-save failures: {'ON' if enabled else 'OFF'}")
 
+    def _get_sample_recorder(self):
+        if not hasattr(self, "sample_recorder"):
+            self.sample_recorder = SampleRecorder()
+        return self.sample_recorder
+
+    def _save_detection_failure(
+        self,
+        img,
+        *,
+        lost_who,
+        p1_conf,
+        p2_conf,
+        p1_detected,
+        p2_detected,
+        p1_pos=None,
+        p2_pos=None,
+    ):
+        """Save a detection failure frame with metadata for offline analysis."""
+        lost_label = "_".join(lost_who) if lost_who else "unknown"
+        context = {
+            "source": {
+                "lost_label": lost_label,
+            },
+            "capture": {
+                "target": getattr(self, "capture_target", "auto"),
+                "backend": getattr(self, "active_capture_backend", "unknown"),
+            },
+            "detection": {
+                "mode": getattr(self, "detection_mode", "color"),
+                "p1_confidence": float(p1_conf),
+                "p2_confidence": float(p2_conf),
+                "p1_detected": bool(p1_detected),
+                "p2_detected": bool(p2_detected),
+                "p1_position": p1_pos,
+                "p2_position": p2_pos,
+            },
+            "failure": {
+                "lost_players": list(lost_who),
+            },
+        }
+        return self._get_sample_recorder().save_frame(
+            img,
+            self._failure_save_dir,
+            kind="detection_failure",
+            prefix=f"fail_{lost_label}",
+            context=context,
+        )
+
     def set_capture_backend(self, backend):
         """Set the preferred capture backend and sync the capture thread."""
         normalized = normalize_capture_backend(backend)
@@ -444,6 +546,10 @@ class FollowerBot:
         else:
             self.active_capture_backend = normalized
         self._log(f"截图后端设置为: {normalized.upper()}")
+
+    def set_capture_target(self, target):
+        """Set preferred capture target: auto, monitor:N, or window:title."""
+        self.capture_target = normalize_capture_target(target)
 
     def set_overlay_enabled(self, enabled):
         """Set overlay on/off (alias for update_overlay_setting)."""
@@ -623,29 +729,44 @@ class FollowerBot:
         self._log(f"Templates loaded: P1={self.t1.shape}, P2={self.t2.shape}")
 
     def _setup_monitor(self):
-        # We only use sct locally here to find the monitor. 
-        # The main loop will create its own instance for thread safety.
-        with mss.mss() as sct:
-            # Find Game Window
-            try:
+        try:
+            target = normalize_capture_target(getattr(self, "capture_target", "auto"))
+            if target.startswith("monitor:"):
+                monitor_index = int(target.split(":", 1)[1])
+                with mss.mss() as sct:
+                    if monitor_index >= len(sct.monitors):
+                        self.monitor = None
+                        self._log(f"显示器 {monitor_index} 不存在，请刷新捕捉目标。")
+                        return False
+                    self.monitor = dict(sct.monitors[monitor_index])
+                    return True
+
+            if target.startswith("window:"):
+                title = target.split(":", 1)[1]
+                windows = gw.getWindowsWithTitle(title)
+                missing_message = f"窗口未找到: {title}"
+            else:
                 windows = gw.getWindowsWithTitle('Path of Exile 2')
-                if not windows:
-                    logger.warning("Game window not found! Using primary monitor.")
-                    self.monitor = sct.monitors[1]
-                else:
-                    win = windows[0]
-                    TITLE_BAR = 40
-                    BORDER = 8
-                    self.monitor = {
-                        "top": int(win.top) + TITLE_BAR,
-                        "left": int(win.left) + BORDER,
-                        "width": int(win.width) - (BORDER * 2),
-                        "height": int(win.height) - TITLE_BAR - BORDER
-                    }
-                    logger.debug(f"Captured Game Window (Inner): {self.monitor}")
-            except Exception as e:
-                logger.error(f"Window search failed: {e}. Using primary monitor.")
-                self.monitor = sct.monitors[1]
+                missing_message = "游戏窗口未找到，请先打开 Path of Exile 2，或手动选择捕捉目标。"
+
+            if not windows:
+                self.monitor = None
+                self._log(missing_message)
+                return False
+
+            monitor = _window_to_monitor(windows[0])
+            if monitor["width"] <= 0 or monitor["height"] <= 0:
+                self.monitor = None
+                self._log("捕捉窗口尺寸无效，请确认窗口未最小化。")
+                return False
+
+            self.monitor = monitor
+            logger.debug(f"Captured target window (inner): {self.monitor}")
+            return True
+        except Exception as e:
+            self.monitor = None
+            self._log(f"窗口搜索失败: {e}")
+            return False
 
     def preprocess(self, img, mask_top_left=False):
         """Convert to Grayscale and apply Binary Threshold + Optional Masking."""
@@ -789,6 +910,10 @@ class FollowerBot:
 
     def start(self, controller_index=None):
         if not self.running:
+            if not self._setup_monitor():
+                self._log("Bot 未启动：没有可用的游戏窗口截图区域。")
+                return
+
             self.running = True
             
             # Start Physical Reader if valid index provided
@@ -872,14 +997,22 @@ class FollowerBot:
             
             if self.physical_reader:
                 phy_state = self.physical_reader.get_state()
-                
+
                 # Get stick values
                 phy_x = phy_state.get("ABS_X", 0)
                 phy_y = phy_state.get("ABS_Y", 0)
                 manual_x, manual_y = phy_x, phy_y
-                
+
                 # Calculate magnitude
                 mag = np.sqrt(phy_x**2 + phy_y**2)
+
+                # Periodic gamepad status log (once per second)
+                if fps_counter % 30 == 0:
+                    self._log(
+                        f"GAMEPAD | LX:{phy_x:6d} LY:{phy_y:6d} "
+                        f"Mag:{mag:8.1f} Threshold:{self.override_threshold} "
+                        f"Override:{override_active} Cooldown:{self._override_cooldown:.1f}s"
+                    )
                 
                 # Check if stick is being actively used (configurable threshold)
                 if mag > self.override_threshold:
@@ -945,7 +1078,7 @@ class FollowerBot:
                     p2_conf = 0.5 if p2_pos else 0.0
             else:
                 # Color-based hybrid detection with ROI around last known positions
-                p1_pos, p1_conf, p2_pos, p2_conf = detect_hybrid_roi(
+                raw_p1, p1_conf, raw_p2, p2_conf = detect_hybrid_roi(
                     img, self.t1, self.t2,
                     p1_prev=self.last_p1_pos,
                     p2_prev=self.last_p2_pos,
@@ -953,24 +1086,19 @@ class FollowerBot:
                     threshold=0.45
                 )
 
-            # --- Tracking & Inertia Logic ---
-            # Update P1 state
-            p1_detected_now = p1_pos is not None
-            if p1_pos:
-                self.last_p1_pos = p1_pos
-                self.p1_lost_frames = 0
-            else:
-                self.p1_lost_frames += 1
-                p1_pos = self.last_p1_pos  # Fallback: use last known
-
-            # Update P2 state
-            p2_detected_now = p2_pos is not None
-            if p2_pos:
-                self.last_p2_pos = p2_pos
-                self.p2_lost_frames = 0
-            else:
-                self.p2_lost_frames += 1
-                p2_pos = self.last_p2_pos  # Fallback: use last known
+                # Kalman smoothing: same tracker used in YOLO mode, now also
+                # applied to color detection for consistent velocity prediction
+                # and smooth coasting when detection is briefly lost.
+                p1_pos = self._p1_tracker.update(raw_p1)
+                p2_pos = self._p2_tracker.update(raw_p2)
+                # Track whether raw detection succeeded this frame (for auto-save)
+                p1_detected_now = raw_p1 is not None
+                p2_detected_now = raw_p2 is not None
+                # Update ROI prev positions from tracker output (smoother than raw)
+                if p1_pos:
+                    self.last_p1_pos = p1_pos
+                if p2_pos:
+                    self.last_p2_pos = p2_pos
             
             # --- Auto-save on detection failure ---
             # Save screenshot when detection fails (once per failure, rate limited)
@@ -981,16 +1109,27 @@ class FollowerBot:
                 p2_just_lost = self._p2_was_detected and not p2_detected_now
                 
                 if (p1_just_lost or p2_just_lost) and (now - self._last_save_time >= self._min_save_interval):
-                    # Save the failure screenshot
-                    timestamp = time.strftime("%Y%m%d_%H%M%S")
                     lost_who = []
                     if p1_just_lost: lost_who.append("P1")
                     if p2_just_lost: lost_who.append("P2")
-                    filename = f"{self._failure_save_dir}/fail_{timestamp}_{'_'.join(lost_who)}.png"
-                    cv2.imwrite(filename, img)
-                    self._last_save_time = now
-                    logger.warning(f"DETECTION LOST | {'+'.join(lost_who)} | Saved: {filename}")
-                    logger.info(f"[SAVE] Detection failure captured: {filename}")
+                    result = self._save_detection_failure(
+                        img,
+                        lost_who=lost_who,
+                        p1_conf=p1_conf,
+                        p2_conf=p2_conf,
+                        p1_detected=p1_detected_now,
+                        p2_detected=p2_detected_now,
+                        p1_pos=p1_pos,
+                        p2_pos=p2_pos,
+                    )
+                    if result.saved:
+                        self._last_save_time = now
+                        logger.warning(f"DETECTION LOST | {'+'.join(lost_who)} | Saved: {result.image_path}")
+                        logger.info(f"[SAVE] Detection failure captured: {result.image_path}")
+                    else:
+                        logger.warning(
+                            f"DETECTION LOST | {'+'.join(lost_who)} | Save skipped: {result.skipped_reason}"
+                        )
                 
                 # Update detection state for next frame
                 self._p1_was_detected = p1_detected_now
@@ -1015,7 +1154,7 @@ class FollowerBot:
             # Always calculate auto-follow target (needed for blending)
             target_x = 0
             target_y = 0
-            if p1_pos and p2_pos and self.p1_lost_frames < self.GHOST_FRAMES and self.p2_lost_frames < self.GHOST_FRAMES:
+            if p1_pos and p2_pos:  # Kalman tracker handles coasting (returns None after max_coast_frames)
                 # --- Velocity prediction: aim where P1 is going ---
                 aim_p1 = p1_pos
                 if p1_detected_now:
@@ -1221,6 +1360,9 @@ class FollowerBot:
                     cv2.putText(debug_img, f"P2", top_left, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,255,0), 1)
                     
                 cv2.imwrite("debug_status.png", debug_img)
+                # Also save exclusion zone overlay
+                exclusion_img = draw_exclusion_zones(img)
+                cv2.imwrite("debug_exclusions.png", exclusion_img)
                 # Also save raw to see what's happening
                 # cv2.imwrite("debug_raw.png", img)
 

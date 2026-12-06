@@ -25,6 +25,7 @@ DEFAULT_SETTINGS = {
     # UI state
     "controller_index": 0,
     "capture_backend": "dxcam",
+    "capture_target": "auto",
     "overlay_enabled": False,
     "debug_enabled": False,
     "auto_save_failures": True,  # Auto-save screenshots when detection fails
