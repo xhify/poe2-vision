@@ -84,7 +84,18 @@ python main.py
 python gui.py
 ```
 
-### 4. 配置选项
+### 4. 评估 P1/P2 识别效果
+```bash
+# 使用本地 YOLO 格式数据集，测试颜色检测和模板混合检测
+python tools/test_p1p2_detection_dataset.py --dataset-root yolo_dataset/POE2.v5i.yolov11 --detectors color hybrid
+
+# 测试 YOLO/ONNX 模型
+python tools/test_p1p2_detection_dataset.py --dataset-root yolo_dataset/POE2.v5i.yolov11 --detectors yolo --model-path runs/poe2_yolo11s_p2/weights/best.pt
+```
+
+报告会保存到 `docs/reports/p1p2_detection_dataset/`，包含 `summary.md`、`summary.json` 和逐样本 `details.json`。
+
+### 5. 配置选项
 
 | 选项 | 说明 |
 |------|------|
