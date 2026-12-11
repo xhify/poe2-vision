@@ -32,6 +32,8 @@ wandb/
 Ultralytics/
 yolo_dataset/POE2.yolov11/
 yolo_dataset/images/source/
+yolo_dataset/poe2_cleaned_v2/
+yolo_dataset/may_prelabeled/
 
 # 自动生成的评测与可视化报告
 docs/reports/
@@ -55,3 +57,6 @@ skills-lock.json
 # 运行时配置（用户相关）
 settings.json
 poe2_follower_settings.json
+trt_cache/
+debug_captures/
+native/debug_captures/

@@ -57,32 +57,53 @@ class OnnxDetector:
     # ------------------------------------------------------------------
     def _preprocess(self, img_bgr):
         """Resize with letterbox padding, normalize, return blob + scale info."""
-        imgsz = self.input_shape[2]  # 640
+        in_h = int(self.input_shape[2]) if isinstance(self.input_shape[2], int) else 640
+        in_w = int(self.input_shape[3]) if isinstance(self.input_shape[3], int) else in_h
         h0, w0 = img_bgr.shape[:2]
-        scale = min(imgsz / h0, imgsz / w0)
-        new_w, new_h = int(w0 * scale), int(h0 * scale)
-        pad_w, pad_h = (imgsz - new_w) / 2, (imgsz - new_h) / 2
+        scale = min(in_h / h0, in_w / w0)
+        new_w, new_h = int(round(w0 * scale)), int(round(h0 * scale))
+        pad_w, pad_h = (in_w - new_w) / 2, (in_h - new_h) / 2
 
-        # INTER_AREA is faster for downscaling (which is the common case: 1080p -> 640)
+        # INTER_AREA is faster for downscaling (which is the common case: 1080p -> 640/960)
         interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
         resized = cv2.resize(img_bgr, (new_w, new_h), interpolation=interp)
 
         # Pre-allocate padded buffer and fill
         top = int(round(pad_h - 0.1))
         left = int(round(pad_w - 0.1))
-        padded = np.full((imgsz, imgsz, 3), 114, dtype=np.uint8)
+        padded = np.full((in_h, in_w, 3), 114, dtype=np.uint8)
         padded[top:top + new_h, left:left + new_w] = resized
 
         # HWC BGR -> RGB, normalize, transpose to NCHW in one chain
         blob = padded[:, :, ::-1].astype(np.float32) / 255.0
-        blob = blob.transpose(2, 0, 1)[np.newaxis, ...]
+        blob = np.ascontiguousarray(blob.transpose(2, 0, 1)[np.newaxis, ...])
         return blob, scale, (left, top)
 
     # ------------------------------------------------------------------
     # Post-processing: parse raw output, NMS, coordinate transform
     # ------------------------------------------------------------------
     def _postprocess(self, output, scale, pad, img_shape, conf_threshold, iou_threshold=0.45):
-        """Parse YOLO output [1, 6, N] -> list of (x1,y1,x2,y2,conf,cls)."""
+        """Parse YOLO11 `[1, 4+nc, N]` or YOLO26 end-to-end `[1, max_det, 6]` output."""
+        pad_left, pad_top = pad
+        img_h, img_w = img_shape[:2]
+
+        # End-to-end NMS-free layout: [1, max_det, 6] -> [x1, y1, x2, y2, conf, cls_id]
+        if output.ndim == 3 and output.shape[2] == 6 and output.shape[1] != 6:
+            rows = output[0]
+            mask = rows[:, 4] >= conf_threshold
+            rows = rows[mask]
+            if len(rows) == 0:
+                return []
+            results = []
+            for x1, y1, x2, y2, conf, cls_id in rows:
+                x1 = float(np.clip((x1 - pad_left) / scale, 0, img_w))
+                y1 = float(np.clip((y1 - pad_top) / scale, 0, img_h))
+                x2 = float(np.clip((x2 - pad_left) / scale, 0, img_w))
+                y2 = float(np.clip((y2 - pad_top) / scale, 0, img_h))
+                if x2 > x1 and y2 > y1:
+                    results.append((int(round(x1)), int(round(y1)), int(round(x2)), int(round(y2)), float(conf), int(round(cls_id))))
+            return results
+
         # output shape: [1, 4+num_classes, num_boxes] -> transpose to [num_boxes, 4+nc]
         preds = output[0].transpose(1, 0)  # [N, 6]
 
