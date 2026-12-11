@@ -1,162 +1,150 @@
-# PoE 2 Auto-Follow Assistant
+# PoE 2 自动跟随助手（Native Rust 版）
 
-一个用于 Path of Exile 2 的自动跟随辅助工具，通过屏幕识别自动控制 P2 角色跟随 P1。
+《流放之路 2》双人本地合作的 P2 自动跟随辅助。用 WGC 硬件捕获游戏窗口，ONNX Runtime 识别屏幕上 P1/P2 头顶标牌，再由 250Hz 独立控制线程通过 ViGEmBus 虚拟 Xbox 手柄驱动 P2 跟随 P1。
 
-## ✨ 功能特性
+> 本仓库已整理为**纯 Rust**：历史上那套 Python + CustomTkinter 实现已于提交 `e7a69c2`（tag `legacy-python-runtime`）归档，需要查阅或取回时用 `git worktree add` / `git checkout legacy-python-runtime -- <path>` 即可。
 
-### 核心功能
-- **自动跟随**: 识别 P1/P2 玩家位置，自动控制 P2 移动
-- **双检测模式**: 支持 **颜色检测** 和 **YOLO 深度学习** 两种检测方式
-- **物理手柄穿透**: 读取真实手柄输入，实现按钮一对一映射（包括 Start/Select）
-- **手动覆盖**: 推动摇杆即可临时接管控制，带有冷却时间平滑过渡
+## 核心能力
 
-### GUI 界面
-- **两栏布局**: 左侧设置面板，右侧可视化与日志
-- **实时检测预览**: 显示缩略画面、P1/P2 检测框和方向向量
-- **运行日志面板**: 替代终端输出，显示检测性能和状态信息
-- **可视化 Overlay**: 在游戏上层显示检测状态（可选）
+| 能力 | 说明 |
+|---|---|
+| **双目标视觉定位** | ONNX（TensorRT / CUDA / DirectML / CPU）识别 P1/P2 标牌；帧间用 NCC 外观块跟踪 + 光流补偿 + 变 dt 卡尔曼预测，推理只在必要时跑 |
+| **智能跟随** | 等距投影距离判定、起停滞回、P1 摇杆前馈、面包屑 + Pure Pursuit 绕墙角、世界位移判定的卡地形脱困 |
+| **自动冲刺** | PoE 2 长按闪避转疾跑（默认 B），带消抖、冷却、受伤禁用，可与 P1 同步 |
+| **手动接管** | 推物理摇杆立即抢权，松开后冷却并平滑混回自动 |
+| **遮挡镜像** | P1/P2 名牌被传送门、密集名牌遮挡时直接镜像 P1 摇杆，直到重新识别 |
+| **菜单同步** | P1 的 View/Start/B 同步到 P2，含双摇杆径向轮盘镜像与面板失色自愈 |
+| **支援技能** | 4 个槽位，双门控触发（HUD 交战态 / P1 出手）、LT 第二技能栏、蓄力保护 |
+| **自动药水** | 采样 P2 血/ES/蓝球，按趋势与战斗态自动补瓶 |
+| **战况感知** | 顶部血条解析出脱战 / 小怪 / BOSS，并动态收缩顶部排除区 |
+| **区域感知** | 监听官方 `Client.txt`，识别城镇 / 藏身处 / 战斗地图与过图加载 |
+| **原生界面** | `egui` 实时预览 + 透明鼠标穿透 Overlay + 诊断录像 |
 
-### 性能优化
-- **GPU 加速**: 支持 CUDA 加速的 YOLO 推理
-- **多线程截图**: 独立截图线程，减少主循环阻塞
-- **日志限流**: 避免高频输出拖慢性能
+## 系统要求
 
-## 🛠️ 安装
+- Windows 10 1803+ / Windows 11（WGC 窗口捕获）
+- Rust stable（`edition = 2024`，需 rustc ≥ 1.85）
+- **ViGEmBus 驱动**（虚拟 Xbox 360 手柄，必装）
+- 可选：[HidHide](https://github.com/nefarius/HidHide)（隐藏物理手柄，避免双输入冲突）
+- 可选：NVIDIA GPU（TensorRT / CUDA 后端；DirectML 兼容任意显卡）
+- 游戏需为**窗口化 / 无边框窗口**，窗口标题含 `Path of Exile 2`
 
-### 环境要求
-- Windows 10/11
-- Python 3.10+ (推荐 3.11)
-- NVIDIA GPU (YOLO 模式需要)
+## 快速开始
 
-### 安装步骤
+```powershell
+# 1. 获取 ONNX Runtime 运行时 DLL（默认 DirectML，任意显卡可用，无需 Python）
+.\native\scripts\fetch_ort_directml.ps1
 
-```bash
-# 1. 克隆仓库
-git clone <repo-url>
-cd poe2-vision
-
-# 2. 创建 conda 环境
-conda env create -f environment.yml
-conda activate poe2-vision
-
-# 3. 安装虚拟手柄驱动
-pip install --upgrade vgamepad
-
-# 4. 安装 YOLO 支持 (可选)
-pip install ultralytics
-
-# 5. 重启电脑 (确保驱动生效)
+# 2. 编译并运行（配置会写到当前目录的 poe2_follower_settings.json）
+cargo run --release --manifest-path native/Cargo.toml
 ```
 
-## 🎮 使用方法
+产物位于 `native/target/release/poe2-follower.exe`，同目录会有 `build.rs` 自动复制过去的一整套 DLL。
 
-### 1. 采集模板（颜色检测模式）
-```bash
-python tools/pick_coords.py
-```
-- 在游戏中截取 P1 (黄色) 和 P2 (蓝色) 的标识
-- 保存为 `template_p1.png` 和 `template_p2.png`
+### 推理后端选择
 
-### 2. 训练 YOLO 模型（可选）
-```bash
-# 采集训练数据
-python training/yolo_data_collector.py
+| 后端 | 构建命令 | 说明 |
+|---|---|---|
+| DirectML（默认） | `cargo build --release --manifest-path native/Cargo.toml` | 兼容 NVIDIA / AMD / Intel，零额外配置 |
+| CUDA | `--no-default-features --features cuda` | 需自备 CUDA 12/13 + cuDNN 9 DLL |
+| TensorRT | `--no-default-features --features nvidia` | 最快（`1926×1208` 端到端约 7.5–8.1 ms）；DLL 获取见下 |
 
-# 标注数据 (使用 Label Studio 或其他工具)
+CUDA/TensorRT 的 DLL 可以用一个**临时** Python 环境从 pip 取出来（取完即可删除，应用本身不依赖 Python）：
 
-# 训练模型
-python training/train_yolo.py
-```
-
-### 3. 启动工具
-```bash
-python main.py
-# 或
-python gui.py
+```powershell
+uv venv .trt-env
+uv pip install --python .trt-env\Scripts\python.exe onnxruntime-gpu tensorrt-cu13-libs nvidia-cudnn-cu13
+.\native\scripts\sync_trt_runtime.ps1 -SitePackages .trt-env\Lib\site-packages
+Remove-Item -Recurse -Force .trt-env
 ```
 
-### 4. 评估 P1/P2 识别效果
-```bash
-# 使用本地 YOLO 格式数据集，测试颜色检测和模板混合检测
-python tools/test_p1p2_detection_dataset.py --dataset-root yolo_dataset/POE2.v5i.yolov11 --detectors color hybrid
+## 配置
 
-# 测试 YOLO/ONNX 模型
-python tools/test_p1p2_detection_dataset.py --dataset-root yolo_dataset/POE2.v5i.yolov11 --detectors yolo --model-path runs/poe2_yolo11s_p2/weights/best.pt
-```
+配置是一个全量 JSON（`poe2_follower_settings.json`），位置取决于**进程工作目录**：
 
-报告会保存到 `docs/reports/p1p2_detection_dataset/`，包含 `summary.md`、`summary.json` 和逐样本 `details.json`。
+- `cargo run ...`：写在仓库根目录
+- 双击 `poe2-follower.exe`：写在 exe 所在目录
 
-### 5. 配置选项
+写入由 GUI 的保存动作触发；缺失字段会自动补默认值，因此可以手改。关键项：
 
-| 选项 | 说明 |
-|------|------|
-| **检测模式** | Color (颜色) 或 YOLO (深度学习) |
-| **YOLO 模型** | 选择已训练的模型文件 |
-| **跟随距离** | 低于此距离停止移动 |
-| **平滑系数** | 摇杆平滑系数 (0.0-1.0) |
-| **随机抖动** | 防止移动过于机械 |
-| **手柄选择** | 选择要读取的物理手柄 |
-| **Overlay** | 启用可视化覆盖层 |
+| 字段 | 含义 |
+|---|---|
+| `model_path` | `.onnx` 模型路径；文件不存在时自动在 `runs/`、`models/` 下搜索 |
+| `model_kind` | `Auto`（按输出张量自动判别 YOLO / 热力图）/ `YoloOnnx` / `HeatmapOnnx` |
+| `execution_provider` | `Auto` / `TensorRt` / `Cuda` / `DirectMl` / `Cpu` |
+| `conf_threshold` / `iou_threshold` | 置信度与 NMS 阈值 |
+| `detect_interval` / `use_interframe_tracker` | ONNX 每隔几帧跑一次 / 是否启用 NCC 帧间跟踪 |
+| `follow_distance` / `smooth_factor` / `lead_seconds` | 跟随距离、平滑、速度前馈 |
+| `enable_stuck_recovery` / `use_pure_pursuit` | 脱困 / 面包屑路径跟随 |
+| `enable_auto_sprint` 系列 | 自动冲刺 |
+| `enable_menu_sync` 系列 | P1→P2 菜单同步 |
+| `enable_support_skills` + `support_skill_1..4` | 支援技能 |
+| `enable_auto_flask` 系列 | 自动药水 |
+| `enable_client_log_watch` / `client_log_path` | `Client.txt` 监听（留空则自动定位） |
 
-## 📁 核心文件结构
+## 目录结构
 
 ```
 poe2-vision/
-├── main.py              # 入口点
-├── gui.py               # GUI 界面（含可视化和日志面板）
-├── auto_follow.py       # 自动跟随核心逻辑
-├── color_detector.py    # 颜色+模板混合检测
-├── yolo_detector.py     # YOLO 深度学习检测
-├── onnx_detector.py     # ONNX Runtime 推理
-├── gamepad_reader.py    # 物理手柄读取
-├── overlay.py           # 可视化覆盖层
-├── settings_manager.py  # 设置持久化
-├── tools/               # 采样、调试、报告生成工具
-├── tests/               # 测试脚本
-├── training/            # YOLO 训练、导出、数据采集
-├── training/configs/    # YOLO P2 模型配置
-├── template_p1.png      # P1 模板
-├── template_p2.png      # P2 模板
-├── runs/                # YOLO 训练结果
-└── yolo_dataset/        # YOLO 训练数据
+├── native/                     # 唯一运行时（Rust）
+│   ├── src/
+│   │   ├── capture/            # WGC 采集、帧邮箱、诊断录像
+│   │   ├── vision/             # ONNX 检测、NCC 跟踪、光流、卡尔曼、HUD 解析
+│   │   ├── control/            # 250Hz 仲裁、Pure Pursuit、菜单/技能/药水
+│   │   ├── ui/                 # egui 控制台与透明 Overlay
+│   │   └── pipeline.rs         # 线程编排
+│   ├── scripts/                # 运行时 DLL 获取 / 同步
+│   ├── examples/bench_models.rs# 多模型精度与延迟基准
+│   ├── tests/onnx_integration.rs
+│   └── runtime/                # 本地 DLL（不入库）
+├── runs/                       # 训练产物与生产模型 best.onnx（不入库）
+├── models/                     # 预训练基础权重（不入库）
+├── yolo_dataset/               # 数据集（不入库，Rust 集成测试依赖）
+└── docs/ARCHITECTURE.md        # 架构与实现细节
 ```
 
-## ❓ 故障排除
+## 调试与验证
 
-### 检测帧率低 (~20 FPS)
-- 正常现象：主要瓶颈在截图和数据传输，非模型推理
-- 对于 60Hz 屏幕的跟随任务已足够
+```powershell
+# 单元测试（100+ 条，覆盖 HUD 解析、仲裁、菜单同步、卡尔曼等）
+cargo test --release --manifest-path native/Cargo.toml
 
-### 检测不到 P1/P2
-1. **颜色模式**: 确保已采集正确的模板
-2. **YOLO 模式**: 确保模型已训练并加载
-3. 检查 GUI 右下角的日志面板
+# 需要 yolo_dataset/ 的集成测试（缺失会自动跳过）
+cargo test --release --manifest-path native/Cargo.toml -- --nocapture
 
-### 摇杆无响应
-1. 确认在 GUI 中选择了正确的物理手柄
-2. 检查游戏中是否已将虚拟手柄设为 P2 控制器
-3. 运行 `python tests/test_vgamepad.py` 测试虚拟手柄
+# 多模型精度/延迟基准
+cargo run --release --manifest-path native/Cargo.toml --example bench_models
 
-### 虚拟手柄断开
-- 程序会自动尝试重连
-- 如果频繁断开，尝试重启电脑
+# 独立 XInput 可见性探针（HidHide 自检用）
+cargo run --release --manifest-path native/Cargo.toml --bin xinput_probe
+```
 
-## 🔧 技术细节
+GUI 的「诊断」页可开启自动截图，产物落在 `debug_captures/`（含叠加了检测框与状态的原图 + sidecar JSON）。
 
-### YOLO 检测过滤
-- 自动忽略屏幕顶部 15% 区域的检测（怪物血条区域）
-- 选择置信度最高的 P1 和 P2 检测结果
+## 常见问题
 
-### 手动覆盖机制
-- 摇杆幅度超过阈值时触发手动控制
-- 释放后有冷却时间，平滑过渡回自动跟随
+**检测不到 P1/P2**
+确认 `model_path` 指向真实存在的 `.onnx`；GUI 状态栏会显示模型名与后端。首次加载较慢属于正常（TensorRT 需要构建引擎，之后走缓存）。
 
-## ⚠️ 注意事项
+**虚拟手柄没反应**
+装 ViGEmBus；确认游戏里 P2 绑定的是虚拟手柄；用 `xinput_probe` 检查槽位是否被其他设备占用。
 
-- 本工具仅用于辅助双人游戏，不涉及游戏内作弊
-- PoE 2 需要设置为**窗口化**或**无边框窗口**模式
-- 确保游戏窗口标题包含 "Path of Exile 2"
+**P1 走路正常但 P2 频繁停顿**
+多为顶部血条排除区误伤——战斗 HUD 解析会自动在 0%/8%/16% 之间切换排除高度，若仍有问题可调 `top_exclude_ratio` 或关闭 `use_interframe_tracker` 观察。
 
-## 📄 许可证
+**过图后卡住几百毫秒**
+正常：`Client.txt` 的进入区域日志有延迟，程序用「血球消失→重现」的视觉判据提前结束过图状态。
+
+## 关于旧 Python 实现
+
+Python 版（CustomTkinter + HSV 颜色模板 + YOLO PyTorch）已完整保存于：
+
+```powershell
+git worktree add ../poe2-vision-legacy legacy-python-runtime
+```
+
+其中包含训练脚本（`training/`）、数据集评测（`tools/`）、调参 GUI 与评测 Web UI。若要重新训练或评测模型，从该 tag 取回对应目录即可；本仓库保留的 `runs/`、`yolo_dataset/`、`models/` 正是那套工具链的输入与产物。
+
+## 许可
 
 MIT License

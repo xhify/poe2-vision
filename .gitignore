@@ -1,62 +1,61 @@
-# Python
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-.pytest_cache/
+# ===============================================================
+# Rust 构建产物
+# ===============================================================
+target/
+native/target/
+*.pdb
+**/*.rs.bk
 
-# 虚拟环境
-.venv/
-.uv-cache/
-.vendor-wheels/
+# ===============================================================
+# 本地运行时依赖（体积大，按需获取，不入库）
+#   native/runtime/*.dll 由 native/scripts/*.ps1 生成
+# ===============================================================
+native/runtime/*
+!native/runtime/.gitkeep
+native/runtime/directml_backup/
+native/runtime/trt_cache/
 
-# 调试产物（运行时生成）
-debug_*.png
-frame_poe2*.png
-game_screenshot.png
-game_exclusions.jpg
-th[0-9].png
-*_value.png
-debug_log.txt
-stability_test_*.log
-hsv_annotations.json
-debug_failures/
-tmp*/
-.tmp/
-
-# YOLO 训练输出与离线大数据集（可重现 / 本地保留）
+# ===============================================================
+# 模型、数据集、训练产物（本地保留，不入库）
+#   注意：native/tests 与 native/examples 的集成测试依赖 yolo_dataset/
+# ===============================================================
 runs/
+models/
+yolo_dataset/
 wandb/
 Ultralytics/
-yolo_dataset/POE2.yolov11/
-yolo_dataset/images/source/
-yolo_dataset/poe2_cleaned_v2/
-yolo_dataset/may_prelabeled/
+trt_cache/
 
-# 自动生成的评测与可视化报告
-docs/reports/
+# ===============================================================
+# 运行时配置、日志、诊断录像
+# ===============================================================
+poe2_follower_settings.json
+debug_captures/
+native/debug_captures/
+*.log
 
-# 预训练模型权重（从 ultralytics 下载）
-models/*.pt
+# ===============================================================
+# 系统与编辑器
+# ===============================================================
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
 
-# Web 前端依赖与构建产物
-web/**/node_modules/
-web/**/dist/
-
-# IDE/Agent 配置
+# ===============================================================
+# 代理工具目录（本地保留，不入库）
+# ===============================================================
 .agent/
 .agents/
-.trae/
 .claude/
+.trae/
 .worktrees/
 skills/
 skills-lock.json
 
-# 运行时配置（用户相关）
-settings.json
-poe2_follower_settings.json
-trt_cache/
-debug_captures/
-native/debug_captures/
+# ===============================================================
+# 遗留 Python 工具链的临时缓存（待权限回收后清理）
+# ===============================================================
+.tmp/
+.uv-cache/
+tmp*/
