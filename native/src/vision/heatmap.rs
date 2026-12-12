@@ -74,6 +74,34 @@ pub fn extract_heatmap_peak(
     conf_threshold: f32,
     top_exclude_ratio: f32,
 ) -> Option<(Point2f, f32)> {
+    extract_heatmap_peak_with_min_y(
+        channel,
+        hm_w,
+        hm_h,
+        input_w,
+        input_h,
+        lb,
+        img_w,
+        img_h,
+        conf_threshold,
+        img_h * top_exclude_ratio,
+    )
+}
+
+/// Extract sub-pixel peak using an explicit `min_orig_y` pixel exclusion line.
+#[allow(clippy::too_many_arguments)]
+pub fn extract_heatmap_peak_with_min_y(
+    channel: &[f32],
+    hm_w: usize,
+    hm_h: usize,
+    input_w: usize,
+    input_h: usize,
+    lb: LetterboxInfo,
+    img_w: f32,
+    img_h: f32,
+    conf_threshold: f32,
+    min_orig_y: f32,
+) -> Option<(Point2f, f32)> {
     if hm_w == 0 || hm_h == 0 || channel.len() < hm_w * hm_h {
         return None;
     }
@@ -89,7 +117,7 @@ pub fn extract_heatmap_peak(
     };
 
     // Map top exclusion line into heatmap Y coordinates
-    let exclude_in_y = img_h * top_exclude_ratio * lb.scale + lb.pad_y;
+    let exclude_in_y = min_orig_y * lb.scale + lb.pad_y;
     let min_hm_y = ((exclude_in_y / input_h as f32) * hm_h as f32).ceil().max(0.0) as usize;
 
     let mut best_val = f32::NEG_INFINITY;
@@ -193,8 +221,9 @@ impl Detector for HeatmapOnnxDetector {
         self.hm_h = hm_h;
         self.hm_w = hm_w;
 
+        let min_y = crate::vision::active_top_exclude_y(rgba, width, height, top_exclude_ratio);
         let stride = hm_h * hm_w;
-        let p1 = extract_heatmap_peak(
+        let p1 = extract_heatmap_peak_with_min_y(
             &data[0..stride],
             hm_w,
             hm_h,
@@ -204,9 +233,9 @@ impl Detector for HeatmapOnnxDetector {
             width as f32,
             height as f32,
             conf_threshold,
-            top_exclude_ratio,
+            min_y,
         );
-        let p2 = extract_heatmap_peak(
+        let p2 = extract_heatmap_peak_with_min_y(
             &data[stride..2 * stride],
             hm_w,
             hm_h,
@@ -216,7 +245,7 @@ impl Detector for HeatmapOnnxDetector {
             width as f32,
             height as f32,
             conf_threshold,
-            top_exclude_ratio,
+            min_y,
         );
 
         Ok(RawDetection { p1, p2 })

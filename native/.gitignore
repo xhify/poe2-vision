@@ -1,4 +1,8 @@
 target/
 runtime/*.dll
 runtime/*.nupkg
+runtime/directml_backup/
+runtime/trt_cache/
+trt_cache/
+debug_captures/
 poe2_follower_settings.json

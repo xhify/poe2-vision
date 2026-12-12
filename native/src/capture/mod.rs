@@ -1,3 +1,4 @@
+pub mod recorder;
 pub mod wgc;
 
 use crate::state::{RawFrame, ScreenRect};

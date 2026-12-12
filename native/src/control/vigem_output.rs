@@ -1,3 +1,4 @@
+use crate::config::{FlaskButton, SkillButton, SprintButton};
 use crate::control::gamepad_input::PhysicalGamepadState;
 use crate::state::LogBuffer;
 use std::time::{Duration, Instant};
@@ -69,12 +70,23 @@ impl VirtualGamepad {
         }
     }
 
-    /// Push left stick + passthrough physical buttons/triggers/right-stick to ViGEmBus.
+    /// Push left stick + passthrough physical buttons/triggers/right-stick (or mirrored radial/sync
+    /// right-stick override) + optional auto-sprint hold button + optional support skill button
+    /// (with optional LT bar modifier) + optional auto-flask button + mirrored menu/sync buttons/triggers.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         left_x: i16,
         left_y: i16,
+        right_stick_override: Option<(i16, i16)>,
         physical: Option<PhysicalGamepadState>,
+        sprint_hold: Option<SprintButton>,
+        skill_hold: Option<SkillButton>,
+        skill_hold_lt: bool,
+        flask_hold: Option<FlaskButton>,
+        extra_buttons: u16,
+        extra_lt: u8,
+        extra_rt: u8,
     ) -> bool {
         if self.target.is_none() {
             if self.last_reconnect_attempt.elapsed() >= Duration::from_secs(2) {
@@ -83,10 +95,47 @@ impl VirtualGamepad {
             return false;
         }
 
-        let (buttons, lt, rt, rx, ry) = match physical {
+        let (mut buttons, mut lt, mut rt, mut rx, mut ry) = match physical {
             Some(phy) => (phy.buttons, phy.lt, phy.rt, phy.rx, phy.ry),
             None => (0, 0, 0, 0, 0),
         };
+
+        if let Some((orx, ory)) = right_stick_override {
+            rx = orx;
+            ry = ory;
+        }
+
+        buttons |= extra_buttons;
+        lt = lt.max(extra_lt);
+        rt = rt.max(extra_rt);
+
+        if let Some(sb) = sprint_hold {
+            match sb {
+                SprintButton::Lt => lt = 255,
+                SprintButton::Rt => rt = 255,
+                other => buttons |= other.button_mask(),
+            }
+        }
+
+        if skill_hold_lt {
+            lt = 255;
+        }
+
+        if let Some(kb) = skill_hold {
+            match kb {
+                SkillButton::Lt => lt = 255,
+                SkillButton::Rt => rt = 255,
+                other => buttons |= other.button_mask(),
+            }
+        }
+
+        if let Some(fb) = flask_hold {
+            match fb {
+                FlaskButton::Lt => lt = 255,
+                FlaskButton::Rt => rt = 255,
+                other => buttons |= other.button_mask(),
+            }
+        }
 
         let report = XGamepad {
             buttons: XButtons { raw: buttons },

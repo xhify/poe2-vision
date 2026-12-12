@@ -40,7 +40,7 @@ impl KalmanTracker {
             p: Self::identity_scaled(100.0),
             accel_var,
             meas_var,
-            max_coast_sec: 0.38,
+            max_coast_sec: 0.65,
             max_speed: 2400.0,
             jump_gate_px: 260.0,
             initialized: false,

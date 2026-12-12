@@ -1,13 +1,15 @@
 use crate::capture::FrameMailbox;
+use crate::capture::recorder::{CaptureTrigger, DiagnosticRecorder, is_dark_loading_frame};
 use crate::capture::wgc::WgcSession;
 use crate::config::AppConfig;
 use crate::control::spawn_control_thread;
-use crate::state::{SharedState, VisionSnapshot};
+use crate::game_log::ClientLogWatcher;
+use crate::state::{DetectionSource, SharedState, VisionSnapshot};
 use crate::vision::{Detector, VisionPipeline, load_detector};
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::RwLock;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
@@ -30,6 +32,9 @@ pub struct FollowerEngine {
     detector_label: Arc<RwLock<(String, String)>>,
 
     mailbox: Arc<FrameMailbox>,
+    recorder: Arc<DiagnosticRecorder>,
+    client_log_watcher: ClientLogWatcher,
+    clear_menu_pause_flag: Arc<AtomicBool>,
     wgc_session: Option<WgcSession>,
     vision_tx: Option<Sender<VisionCommand>>,
     vision_thread: Option<JoinHandle<()>>,
@@ -38,15 +43,29 @@ pub struct FollowerEngine {
 
 impl FollowerEngine {
     pub fn new(initial_config: AppConfig) -> Self {
+        let shared = Arc::new(SharedState::default());
+        let recorder = Arc::new(DiagnosticRecorder::new(
+            PathBuf::from("debug_captures"),
+            shared.logs.clone(),
+        ));
+        let client_log_watcher = ClientLogWatcher::spawn(
+            initial_config.enable_client_log_watch,
+            initial_config.client_log_path.clone(),
+            shared.client_log.clone(),
+            shared.logs.clone(),
+        );
         let engine = Self {
             config: Arc::new(RwLock::new(initial_config)),
-            shared: Arc::new(SharedState::default()),
+            shared,
             running: Arc::new(AtomicBool::new(false)),
             model_loading: Arc::new(AtomicBool::new(false)),
             model_request_id: Arc::new(AtomicU64::new(0)),
             loaded_detector_slot: Arc::new(parking_lot::Mutex::new(None)),
             detector_label: Arc::new(RwLock::new(("未加载".to_string(), "NONE".to_string()))),
             mailbox: Arc::new(FrameMailbox::new()),
+            recorder,
+            client_log_watcher,
+            clear_menu_pause_flag: Arc::new(AtomicBool::new(false)),
             wgc_session: None,
             vision_tx: None,
             vision_thread: None,
@@ -146,6 +165,55 @@ impl FollowerEngine {
         if let Some(tx) = &self.vision_tx {
             let _ = tx.send(VisionCommand::ResetTrackers);
         }
+        self.clear_menu_pause_flag.store(true, Ordering::Release);
+    }
+
+    pub fn clear_menu_sync_pause(&self) {
+        self.clear_menu_pause_flag.store(true, Ordering::Release);
+    }
+
+    pub fn sync_client_log_config(&self) {
+        let cfg = self.config.read();
+        self.client_log_watcher
+            .sync_config(cfg.enable_client_log_watch, &cfg.client_log_path);
+    }
+
+    pub fn redetect_client_log(&self) {
+        self.sync_client_log_config();
+        self.client_log_watcher.trigger_redetect();
+    }
+
+    pub fn capture_dir(&self) -> &Path {
+        self.recorder.base_dir()
+    }
+
+    pub fn capture_saved_count(&self) -> u32 {
+        self.recorder.saved_count()
+    }
+
+    /// Manually snapshot the latest captured frame + diagnostic overlay + metadata JSON.
+    pub fn capture_manual_snapshot(&self) -> bool {
+        let Some(frame) = self.shared.preview_frame.lock().clone() else {
+            self.shared
+                .logs
+                .warn("尚无可用画面帧，请先启动跟随捕获画面后再截图");
+            return false;
+        };
+        let cfg = self.config.read().clone();
+        let vision = self.shared.vision.read().clone();
+        let control = self.shared.control.read().clone();
+        let queued = self.recorder.enqueue(
+            frame,
+            vision,
+            control,
+            CaptureTrigger::Manual,
+            cfg.save_diag_overlay_jpg,
+            cfg.auto_capture_max_files,
+        );
+        if !queued {
+            self.shared.logs.warn("截图保存队列繁忙，请稍后再试");
+        }
+        queued
     }
 
     /// Start WGC capture, Vision thread, and decoupled 250Hz Control thread.
@@ -179,6 +247,7 @@ impl FollowerEngine {
             self.config.clone(),
             self.shared.clone(),
             self.mailbox.clone(),
+            self.recorder.clone(),
             wgc_rect,
             initial_detector,
             rx,
@@ -186,11 +255,13 @@ impl FollowerEngine {
             self.detector_label.clone(),
         );
 
-        // 3. Spawn decoupled 250Hz Control thread (XInput + Pure Pursuit + ViGEm)
+        // 3. Spawn decoupled 250Hz Control thread (XInput + Pure Pursuit + Menu Sync + ViGEm)
         let control_handle = spawn_control_thread(
             self.running.clone(),
             self.config.clone(),
             self.shared.clone(),
+            self.clear_menu_pause_flag.clone(),
+            self.client_log_watcher.cleared_loading_handle(),
         );
 
         self.wgc_session = Some(wgc);
@@ -236,6 +307,7 @@ fn spawn_vision_thread(
     config: Arc<RwLock<AppConfig>>,
     shared: Arc<SharedState>,
     mailbox: Arc<FrameMailbox>,
+    recorder: Arc<DiagnosticRecorder>,
     wgc_rect: Arc<RwLock<crate::state::ScreenRect>>,
     initial_detector: Option<Box<dyn Detector>>,
     cmd_rx: Receiver<VisionCommand>,
@@ -252,8 +324,17 @@ fn spawn_vision_thread(
             let mut cap_fps = 0.0f32;
             let mut cap_seq_anchor = 0u64;
             let mut preview_counter = 0u32;
+            let mut last_auto_capture = Instant::now() - Duration::from_secs(60);
+            let mut last_zone_gen = shared.client_log.read().zone_generation;
 
             while running.load(Ordering::Relaxed) {
+                // Auto-reset vision trackers cleanly upon Client.txt zone switch
+                let cur_zone_gen = shared.client_log.read().zone_generation;
+                if cur_zone_gen != last_zone_gen {
+                    last_zone_gen = cur_zone_gen;
+                    pipeline.reset_trackers();
+                }
+
                 // Handle any pending model hot-swap or tracker reset commands
                 while let Ok(cmd) = cmd_rx.try_recv() {
                     match cmd {
@@ -304,9 +385,14 @@ fn spawn_vision_thread(
 
                 let (det_name, det_backend) = pipeline.detector_info();
 
-                *shared.vision.write() = VisionSnapshot {
+                let vision_snap = VisionSnapshot {
                     frame_w: frame.width,
                     frame_h: frame.height,
+                    active_top_y: step.active_top_y,
+                    active_height: step.active_height,
+                    combat: step.combat,
+                    p2_vitals: step.p2_vitals,
+                    ui_panels: step.ui_panels,
                     p1: step.p1,
                     p2: step.p2,
                     camera_delta: step.camera_delta,
@@ -321,6 +407,50 @@ fn spawn_vision_thread(
                     detector_name: det_name,
                     sequence: frame.sequence,
                 };
+
+                *shared.vision.write() = vision_snap.clone();
+
+                // Optional background auto-capture on missing / low-confidence ONNX frames
+                if cfg.enable_auto_capture
+                    && step.ran_onnx
+                    && last_auto_capture.elapsed().as_secs_f32()
+                        >= cfg.auto_capture_interval_sec.max(0.5)
+                    && !is_dark_loading_frame(&frame.rgba, frame.width, frame.height)
+                {
+                    let p1_missing = step.p1.pos.is_none();
+                    let p2_missing = step.p2.pos.is_none();
+                    let low_conf_thresh = (cfg.conf_threshold + 0.12).min(0.75);
+                    let low_conf = (step.p1.source == DetectionSource::Onnx
+                        && step.p1.conf < low_conf_thresh)
+                        || (step.p2.source == DetectionSource::Onnx
+                            && step.p2.conf < low_conf_thresh);
+
+                    let trigger = if cfg.auto_capture_on_missing && p1_missing && p2_missing {
+                        Some(CaptureTrigger::MissingBoth)
+                    } else if cfg.auto_capture_on_missing && p1_missing {
+                        Some(CaptureTrigger::MissingP1)
+                    } else if cfg.auto_capture_on_missing && p2_missing {
+                        Some(CaptureTrigger::MissingP2)
+                    } else if cfg.auto_capture_on_low_conf && low_conf {
+                        Some(CaptureTrigger::LowConfidence)
+                    } else {
+                        None
+                    };
+
+                    if let Some(trig) = trigger {
+                        let ctrl_snap = shared.control.read().clone();
+                        if recorder.enqueue(
+                            frame.clone(),
+                            vision_snap,
+                            ctrl_snap,
+                            trig,
+                            cfg.save_diag_overlay_jpg,
+                            cfg.auto_capture_max_files,
+                        ) {
+                            last_auto_capture = Instant::now();
+                        }
+                    }
+                }
 
                 // Publish preview frame every 2nd vision frame (~30fps UI preview)
                 preview_counter = preview_counter.wrapping_add(1);

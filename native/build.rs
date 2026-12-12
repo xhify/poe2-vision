@@ -28,7 +28,11 @@ fn main() {
                     .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
                 {
                     if let Some(name) = path.file_name() {
-                        let _ = std::fs::copy(&path, target_dir.join(name));
+                        let dst = target_dir.join(name);
+                        let _ = std::fs::remove_file(&dst);
+                        if std::fs::hard_link(&path, &dst).is_err() {
+                            let _ = std::fs::copy(&path, &dst);
+                        }
                     }
                 }
             }

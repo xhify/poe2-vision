@@ -12,14 +12,14 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("PoE 2 自动跟随助手 (Rust Native)")
-            .with_inner_size([1240.0, 820.0])
-            .with_min_inner_size([980.0, 680.0]),
+            .with_title("PoE 2 跟随助手")
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([960.0, 640.0]),
         ..Default::default()
     };
 
     eframe::run_native(
-        "PoE 2 自动跟随助手 (Rust Native)",
+        "PoE 2 跟随助手",
         options,
         Box::new(|cc| Ok(Box::new(PoE2App::new(cc)))),
     )

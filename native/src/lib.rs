@@ -9,6 +9,7 @@
 pub mod capture;
 pub mod config;
 pub mod control;
+pub mod game_log;
 pub mod pipeline;
 pub mod state;
 pub mod ui;

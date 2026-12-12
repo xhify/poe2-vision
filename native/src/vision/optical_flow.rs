@@ -63,18 +63,32 @@ impl OpticalFlowOdometry {
             return Point2f::ZERO;
         }
 
-        // Downsample RGBA -> Luma (strided sampling for cache-friendly speed)
+        // Anti-aliased 2x2 box-averaged downsample -> smooths floor texture aliasing for
+        // much lower sub-pixel parabolic refinement jitter during slow camera pans.
         self.curr_luma.resize(dw * dh, 0);
         for dy in 0..dh {
-            let sy = dy * ds;
-            let src_row = sy * w * 4;
+            let sy0 = dy * ds;
+            let sy1 = (sy0 + 1).min(h - 1);
+            let row0 = sy0 * w * 4;
+            let row1 = sy1 * w * 4;
             let dst_row = dy * dw;
             for dx in 0..dw {
-                let off = src_row + dx * ds * 4;
-                let r = rgba[off] as u32;
-                let g = rgba[off + 1] as u32;
-                let b = rgba[off + 2] as u32;
-                self.curr_luma[dst_row + dx] = ((77 * r + 150 * g + 29 * b) >> 8) as u8;
+                let sx0 = dx * ds;
+                let sx1 = (sx0 + 1).min(w - 1);
+                let o00 = row0 + sx0 * 4;
+                let o01 = row0 + sx1 * 4;
+                let o10 = row1 + sx0 * 4;
+                let o11 = row1 + sx1 * 4;
+                let r = rgba[o00] as u32 + rgba[o01] as u32 + rgba[o10] as u32 + rgba[o11] as u32;
+                let g = rgba[o00 + 1] as u32
+                    + rgba[o01 + 1] as u32
+                    + rgba[o10 + 1] as u32
+                    + rgba[o11 + 1] as u32;
+                let b = rgba[o00 + 2] as u32
+                    + rgba[o01 + 2] as u32
+                    + rgba[o10 + 2] as u32
+                    + rgba[o11 + 2] as u32;
+                self.curr_luma[dst_row + dx] = ((77 * r + 150 * g + 29 * b) >> 10) as u8;
             }
         }
 
@@ -133,8 +147,19 @@ impl OpticalFlowOdometry {
 
         dxs.sort_by(|a, b| a.total_cmp(b));
         dys.sort_by(|a, b| a.total_cmp(b));
-        let mid = dxs.len() / 2;
-        Point2f::new(dxs[mid] * ds as f32, dys[mid] * ds as f32)
+        // Interquartile trimmed mean: keeps median outlier immunity against monsters/spells
+        // while averaging inlier sub-pixel estimates to suppress quantization drift.
+        let trimmed_mean = |vals: &[f32]| -> f32 {
+            let n = vals.len();
+            let lo = n / 4;
+            let hi = n.saturating_sub(lo).max(lo + 1);
+            let sum: f32 = vals[lo..hi].iter().sum();
+            sum / (hi - lo) as f32
+        };
+        Point2f::new(
+            trimmed_mean(&dxs) * ds as f32,
+            trimmed_mean(&dys) * ds as f32,
+        )
     }
 
     fn has_sufficient_texture(&self, cx: i32, cy: i32, dw: usize) -> bool {

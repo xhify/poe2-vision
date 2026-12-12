@@ -9,6 +9,7 @@ default = ["directml"]
 directml = ["ort/directml"]
 cuda = ["ort/cuda"]
 tensorrt = ["ort/tensorrt"]
+nvidia = ["cuda", "tensorrt"]
 
 [dependencies]
 anyhow = "1"
